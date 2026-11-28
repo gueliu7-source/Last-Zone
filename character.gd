@@ -3,13 +3,15 @@ extends Spatial
 # e controla as animações (idle / run / shoot / death).
 
 const CEL_SHADER = preload("res://cel.shader")
+const AnimExtra = preload("res://anim_extra.gd")
 const OUTLINE_SHADER = preload("res://outline.shader")
 
 const ALIASES = {
     "idle": ["idle", "Idle", "IDLE", "stand", "Stand"],
     "run": ["run", "Run", "RUN", "walk", "Walk", "WALK"],
     "shoot": ["shoot", "Shoot", "SHOOT", "fire", "Fire", "attack", "Attack"],
-    "death": ["death", "Death", "DEATH", "die", "Die"]
+    "death": ["death", "Death", "DEATH", "die", "Die"],
+    "sprint": ["sprint"], "jump": ["jump"], "fall": ["fall"], "land": ["land"]
 }
 
 var model_root = null
@@ -48,6 +50,7 @@ func setup(path: String, height: float, yaw_deg: float, outline_world: float) ->
 
     _style(model_root, outline_world / s)
     anim = _find_anim(model_root)
+    AnimExtra.apply(anim)
     play("idle")
     return true
 
@@ -132,17 +135,62 @@ func play(action: String) -> void:
     var n: String = _resolve(action)
     if n == "":
         return
-    if action == "idle" or action == "run":
+    if action == "idle" or action == "run" or action == "sprint" or action == "fall":
         anim.get_animation(n).loop = true
-    anim.play(n, 0.15)
+    var blend := 0.15
+    if action == "jump": blend = 0.06
+    elif action == "fall": blend = 0.2
+    elif action == "sprint": blend = 0.12
+    anim.play(n, blend)
     current = action
+
+
+var air_t := 0.0
+var was_air := false
+var jumped := false
+
+# Escolhe a animação de locomoção: idle / run / sprint / jump / fall / land
+func locomote(moving: bool, sprinting: bool, on_floor: bool, vy: float, delta: float) -> void:
+    if current == "death":
+        return
+    on_floor = on_floor and vy < 1.5      # subindo = não está no chão (evita piscar ao pular)
+    if on_floor:
+        if was_air:
+            was_air = false
+            if air_t > 0.45 and lock <= 0.0:
+                play_once("land")
+            elif lock <= 0.0 and (current == "jump" or current == "fall"):
+                current = ""
+        air_t = 0.0
+        jumped = false
+        if lock > 0.0:
+            return
+        if moving:
+            play("sprint" if sprinting and has_anim("sprint") else "run")
+        else:
+            play("idle")
+    else:
+        air_t += delta
+        if air_t < 0.03:
+            return
+        was_air = air_t > 0.12 or was_air
+        if lock > 0.0 and current != "land":
+            return
+        if vy > 1.5 and not jumped and air_t < 0.4 and has_anim("jump"):
+            jumped = true
+            lock = 0.0
+            was_air = true
+            play("jump")
+        elif air_t > 0.2 and current != "fall" and (current != "jump" or vy < -1.0 or (anim != null and not anim.is_playing())):
+            lock = 0.0
+            play("fall")
 
 
 func play_once(action: String) -> void:
     if anim == null:
         return
     # Atirando correndo: mantém a corrida (os braços já estão na posição de tiro)
-    if action == "shoot" and current == "run":
+    if action == "shoot" and (current == "run" or current == "sprint"):
         return
     var n: String = _resolve(action)
     if n == "":

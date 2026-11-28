@@ -190,10 +190,7 @@ func _physics_process(delta: float) -> void:
     velocity = move_and_slide(velocity, Vector3.UP, true)
 
     if chr != null:
-        if dir.length() > 0.1:
-            chr.play("run")
-        else:
-            chr.play("idle")
+        chr.locomote(dir.length() > 0.1, spd >= SPRINT_SPEED, is_on_floor(), velocity.y, delta)
 
     # Passos
     if dir.length() > 0.1 and is_on_floor():

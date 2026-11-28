@@ -454,10 +454,7 @@ func _physics_process(delta: float) -> void:
     velocity = move_and_slide(velocity, Vector3.UP, true)
 
     if chr != null:
-        if want.length() > 0.1:
-            chr.play("run")
-        else:
-            chr.play("idle")
+        chr.locomote(want.length() > 0.1, speed > MOVE_SPEED * 1.15, is_on_floor(), velocity.y, delta)
 
 
 func fire(dist: float) -> void:
