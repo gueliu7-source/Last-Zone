@@ -43,7 +43,48 @@ static func _delta(mode: String, bone: String, u: float, t: float):
     return null
 
 
-static func _resample(src: Animation, mode: String, new_len: float, fps: float, loop: bool) -> Animation:
+const ARM_K := 1.45     # braços mais longos para alcançar a arma com as duas mãos
+static func _arm_scale(bone: String, axes: Dictionary) -> Vector3:
+    if not axes.has(bone):
+        return Vector3.ONE
+    var ax: Vector3 = axes[bone]
+    var k: float = ARM_K if (bone.begins_with("UpperArm") or bone.begins_with("LowerArm")) else 1.0 / ARM_K
+    return Vector3.ONE + ax * (k - 1.0)
+
+
+static func _arm_axes(player: AnimationPlayer, src: Animation) -> Dictionary:
+    var out := {}
+    var root = player.get_node_or_null(player.root_node)
+    if root == null:
+        return out
+    for ti in range(src.get_track_count()):
+        var p: NodePath = src.track_get_path(ti)
+        var sk = root.get_node_or_null(NodePath(str(p).split(":")[0]))
+        if sk == null or not (sk is Skeleton):
+            continue
+        for b in ["UpperArm_L", "LowerArm_L", "UpperArm_R", "LowerArm_R", "Hand_L", "Hand_R"]:
+            var bi: int = sk.find_bone(b)
+            if bi < 0:
+                continue
+            var d: Vector3 = Vector3.ZERO
+            var key: int = bi
+            if b.begins_with("Hand"):
+                continue
+            for ci in range(sk.get_bone_count()):
+                if sk.get_bone_parent(ci) == bi:
+                    d = sk.get_bone_rest(ci).origin
+                    break
+            var ad := Vector3(abs(d.x), abs(d.y), abs(d.z))
+            var m: float = max(ad.x, max(ad.y, ad.z))
+            if m > 0.0:
+                out[b] = Vector3(1.0 if ad.x == m else 0.0, 1.0 if ad.y == m else 0.0, 1.0 if ad.z == m else 0.0)
+        break
+    if out.has("LowerArm_L"): out["Hand_L"] = out["LowerArm_L"]
+    if out.has("LowerArm_R"): out["Hand_R"] = out["LowerArm_R"]
+    return out
+
+
+static func _resample(src: Animation, mode: String, new_len: float, fps: float, loop: bool, ax: Dictionary) -> Animation:
     var a := Animation.new()
     a.length = new_len
     a.loop = loop
@@ -63,12 +104,12 @@ static func _resample(src: Animation, mode: String, new_len: float, fps: float, 
             if d != null:
                 rot = _q(d[0]) * rot
                 loc += d[1]
-            a.track_insert_key(idx, t, {"location": loc, "rotation": rot, "scale": v[2]})
+            a.track_insert_key(idx, t, {"location": loc, "rotation": rot, "scale": _arm_scale(bone, ax)})
     return a
 
 
 # pose por chaves: keys = [[tempo, {osso: euler_deg}, hips_y], ...]; ossos não citados usam a pose do idle
-static func _pose_anim(base: Animation, length: float, keys: Array, loop: bool) -> Animation:
+static func _pose_anim(base: Animation, length: float, keys: Array, loop: bool, ax: Dictionary) -> Animation:
     var a := Animation.new()
     a.length = length
     a.loop = loop
@@ -84,7 +125,7 @@ static func _pose_anim(base: Animation, length: float, keys: Array, loop: bool) 
                 rot = _q(k[1][bone])
             if bone == "Hips":
                 loc += Vector3(0, k[2], 0)
-            a.track_insert_key(idx, k[0], {"location": loc, "rotation": rot, "scale": v[2]})
+            a.track_insert_key(idx, k[0], {"location": loc, "rotation": rot, "scale": _arm_scale(bone, ax)})
     return a
 
 
@@ -119,23 +160,24 @@ static func apply(player: AnimationPlayer) -> void:
 
 static func _build(player: AnimationPlayer) -> Dictionary:
     var idle: Animation = player.get_animation("idle")
+    var ax := _arm_axes(player, idle)
     var run: Animation = player.get_animation("run")
     var out := {}
-    out["idle"] = _resample(idle, "idle", 3.0, 30.0, true)
-    out["run"] = _resample(run, "run", run.length, 30.0, true)
-    out["sprint"] = _resample(run, "sprint", run.length * 0.78, 30.0, true)
+    out["idle"] = _resample(idle, "idle", 3.0, 30.0, true, ax)
+    out["run"] = _resample(run, "run", run.length, 30.0, true, ax)
+    out["sprint"] = _resample(run, "sprint", run.length * 0.78, 30.0, true, ax)
     if player.has_animation("shoot"):
         var sh: Animation = player.get_animation("shoot")
-        out["shoot"] = _resample(sh, "shoot", sh.length, 60.0, false)
+        out["shoot"] = _resample(sh, "shoot", sh.length, 60.0, false, ax)
     var arms_up := {"Spine": Vector3(-2, 0, 0), "Chest": Vector3(-4, 0, 0), "Head": Vector3(-6, 0, 0)}
     var crouch := _merge(_legs(-32, 58, -32, 58), {"Hips": Vector3(14, 0, 0), "Spine": Vector3(6, 0, 0), "Head": Vector3(-10, 0, 0)})
     var launch := _merge(_legs(4, 6, 4, 6), {"Hips": Vector3(-2, 0, 0), "Spine": Vector3(-3, 0, 0), "Chest": Vector3(-3, 0, 0)})
     var tuck := _merge(_legs(-52, 78, -30, 58), {"Hips": Vector3(8, 0, 0), "Spine": Vector3(2, 0, 0), "Chest": Vector3(-3, 0, 0), "Head": Vector3(-6, 0, 0)})
-    out["jump"] = _pose_anim(idle, 0.55, [[0.0, {}, 0.0], [0.09, crouch, -0.15], [0.2, launch, 0.04], [0.38, tuck, 0.0], [0.55, tuck, 0.01]], false)
+    out["jump"] = _pose_anim(idle, 0.55, [[0.0, {}, 0.0], [0.09, crouch, -0.15], [0.2, launch, 0.04], [0.38, tuck, 0.0], [0.55, tuck, 0.01]], false, ax)
     var fall_a := _merge(_legs(-14, 30, 8, 24), {"Hips": Vector3(5, 0, 0), "Spine": Vector3(2, 0, 0), "Head": Vector3(-6, 0, 0)})
     var fall_b := _merge(_legs(-8, 22, 12, 34), {"Hips": Vector3(6, 0, 2), "Spine": Vector3(3, 0, 0), "Head": Vector3(-7, 0, 0)})
-    out["fall"] = _pose_anim(idle, 0.7, [[0.0, fall_a, 0.0], [0.35, fall_b, 0.012], [0.7, fall_a, 0.0]], true)
+    out["fall"] = _pose_anim(idle, 0.7, [[0.0, fall_a, 0.0], [0.35, fall_b, 0.012], [0.7, fall_a, 0.0]], true, ax)
     var deep := _merge(_legs(-50, 98, -46, 94), {"Hips": Vector3(22, 0, 0), "Spine": Vector3(10, 0, 0), "Head": Vector3(-16, 0, 0)})
     var rise := _merge(_legs(-22, 44, -22, 44), {"Hips": Vector3(10, 0, 0), "Spine": Vector3(3, 0, 0), "Head": Vector3(-8, 0, 0)})
-    out["land"] = _pose_anim(idle, 0.38, [[0.0, tuck, 0.0], [0.08, deep, -0.24], [0.22, rise, -0.08], [0.38, {}, 0.0]], false)
+    out["land"] = _pose_anim(idle, 0.38, [[0.0, tuck, 0.0], [0.08, deep, -0.24], [0.22, rise, -0.08], [0.38, {}, 0.0]], false, ax)
     return out

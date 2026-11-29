@@ -5,6 +5,7 @@ signal bot_died(killer)
 
 const FX = preload("res://fx.gd")
 const CharacterScript = preload("res://character.gd")
+const Weapons = preload("res://weapons.gd")
 const MapData = preload("res://map_data.gd")
 
 # Mesmos ajustes do jogador (veja player.gd)
@@ -55,6 +56,8 @@ var retreat_goal := Vector3.ZERO
 var retreat_t := 0.0
 var stuck_t := 0.0
 
+var wid := "rifle"
+var wdata := {}
 var chr = null
 var visual
 var mat
@@ -124,16 +127,21 @@ func _ready() -> void:
         head.material_override = mat
         visual.add_child(head)
 
-    var gun := MeshInstance.new()
-    var gm := CubeMesh.new()
-    gm.size = Vector3(0.1, 0.12, 0.7)
-    gun.mesh = gm
+    # arma sorteada: fuzil (comum), pistola ou escopeta
+    var roll: float = randf()
+    wid = "rifle" if roll < 0.45 else ("pistol" if roll < 0.75 else "shotgun")
+    wdata = Weapons.get_data(wid)
     if chr != null:
-        gun.translation = GUN_POS_MODEL
+        chr.equip_weapon(wid, false)
+        chr.rig.connect("sound", self, "_on_rig_sound")
     else:
+        var gun := MeshInstance.new()
+        var gm := CubeMesh.new()
+        gm.size = Vector3(0.1, 0.12, 0.7)
+        gun.mesh = gm
         gun.translation = Vector3(0.4, 1.3, -0.5)
-    gun.material_override = FX.make_mat(Color(0.1, 0.1, 0.1))
-    visual.add_child(gun)
+        gun.material_override = FX.make_mat(Color(0.1, 0.1, 0.1))
+        visual.add_child(gun)
 
     fire_cd = rand_range(0.5, 2.0)
 
@@ -417,6 +425,7 @@ func _physics_process(delta: float) -> void:
             var b = _brain()
             if b != null:
                 pref = b.pref_distance()
+            pref *= float(wdata.get("bot_pref", 1.0))
             var adv: float = 0.0
             if d > pref + 5.0:
                 adv = 1.0
@@ -428,13 +437,14 @@ func _physics_process(delta: float) -> void:
         react_t -= delta
         fire_cd -= delta
         if enemy_visible and react_t <= 0.0 and fire_cd <= 0.0:
-            fire(d)
+            if d < float(wdata["range"]) * 0.9:
+                fire(d)
             burst_left -= 1
             if burst_left <= 0:
-                burst_left = 3 + randi() % 3
-                fire_cd = rand_range(0.7, 1.4) * (1.35 - _skill() * 0.6)
+                burst_left = int(wdata["bot_burst"]) + randi() % 2
+                fire_cd = rand_range(0.7, 1.4) * (1.35 - _skill() * 0.6) * float(wdata["bot_pause"])
             else:
-                fire_cd = 0.16
+                fire_cd = float(wdata["delay"]) * float(wdata["bot_rate"])
     else:
         var to_g: Vector3 = _flat(goal - pos)
         if to_g.length() > 2.0:
@@ -473,20 +483,39 @@ func fire(dist: float) -> void:
         var f: Vector3 = _flat(tpos - origin).normalized()
         tpos += f.cross(Vector3.UP) * main.brain.strafe_bias * 1.3 * skill
     var spread: float = (0.35 + dist * 0.035) * (1.35 - skill)
-    var aim: Vector3 = tpos + Vector3(rand_range(-spread, spread), rand_range(-spread, spread), rand_range(-spread, spread))
-    var to: Vector3 = origin + (aim - origin).normalized() * 75.0
-    var hit: Dictionary = get_world().direct_space_state.intersect_ray(origin, to, [self])
-    var end: Vector3 = to
-    if not hit.empty():
-        end = hit["position"]
-        var c = hit["collider"]
-        if c != null and c.has_method("take_damage"):
-            c.take_damage(BOT_DAMAGE, self)
-    FX.tracer(get_tree().current_scene, origin, end, Color(1.0, 0.45, 0.35))
-    main.snd("shot", origin, -5.0, 0.8)
+    var muzzle: Vector3 = origin
+    if chr != null and chr.rig != null and chr.lod == 0:
+        muzzle = chr.rig.muzzle_global()
+    var pellets: int = int(wdata["pellets"])
+    var dmg: float = float(wdata["bot_damage"])
+    var did_snd := false
+    for i in range(pellets):
+        var sp: float = spread * (1.0 if pellets == 1 else 1.8)
+        var aim: Vector3 = tpos + Vector3(rand_range(-sp, sp), rand_range(-sp, sp), rand_range(-sp, sp))
+        var to: Vector3 = origin + (aim - origin).normalized() * float(wdata["range"])
+        var hit: Dictionary = get_world().direct_space_state.intersect_ray(origin, to, [self])
+        var end: Vector3 = to
+        if not hit.empty():
+            end = hit["position"]
+            var c = hit["collider"]
+            if c != null and c.has_method("take_damage"):
+                var dd: float = dmg
+                if pellets > 1:
+                    dd *= clamp(1.25 - origin.distance_to(end) / float(wdata["range"]) * 1.4, 0.2, 1.0)
+                c.take_damage(dd, self)
+        if i < 2:
+            FX.tracer(get_tree().current_scene, muzzle, end, Color(1.0, 0.45, 0.35))
+    main.snd(str(wdata["shot"]), origin, -5.0, rand_range(0.9, 1.0))
     main.alert(origin, self)
     if chr != null:
         chr.play_once("shoot")
+        if chr.rig != null:
+            chr.rig.on_fire()
+
+
+func _on_rig_sound(sname: String) -> void:
+    if main != null and chr != null and chr.lod <= 1:
+        main.snd(sname, global_transform.origin + Vector3(0, 1.2, 0), -9.0)
 
 
 func take_damage(amount: float, by = null) -> void:

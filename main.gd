@@ -536,7 +536,7 @@ func _update_hud(captured: bool) -> void:
         q = "  (modo muito leve)"
     lbl_fps.text = "FPS: %d%s" % [Engine.get_frames_per_second(), q]
     lbl_health.text = "VIDA: %d" % int(ceil(max(player.health, 0.0)))
-    var a: String = "MUNIÇÃO: %d / %d" % [player.ammo, player.reserve]
+    var a: String = "%s   %d / %d" % [player.wdata.get("name", "ARMA"), player.ammo, player.reserve]
     if player.reloading:
         a += "  (recarregando...)"
     if player.mode == "drive" and player.vehicle != null:

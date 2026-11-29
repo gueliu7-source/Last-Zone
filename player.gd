@@ -6,6 +6,7 @@ signal landed
 
 const FX = preload("res://fx.gd")
 const CharacterScript = preload("res://character.gd")
+const Weapons = preload("res://weapons.gd")
 
 # Ajustes do modelo 3D (mude aqui se o modelo da outra IA vier torto ou do tamanho errado)
 const MODEL_HEIGHT := 1.75     # altura do personagem em metros
@@ -38,6 +39,12 @@ var cam
 var chr = null
 var model_path := "res://player.glb"   # o main define qual personagem antes de adicionar
 var gun_node = null
+var wid := "rifle"
+var wdata := {}
+var wstate := {}            # munição guardada de cada arma: id -> [carregador, reserva]
+var trigger_prev := false
+var cam_kick := 0.0
+var dry_t := 0.0
 var mode := "ground"        # plane (no avião) · fall (queda livre) · chute (paraquedas) · ground
 var in_air := false
 var plane = null
@@ -97,17 +104,20 @@ func _ready() -> void:
         head.material_override = mat
         add_child(head)
 
-    var gun := MeshInstance.new()
-    var gm := CubeMesh.new()
-    gm.size = Vector3(0.1, 0.12, 0.7)
-    gun.mesh = gm
+    _init_weapons()
     if chr != null:
-        gun.translation = GUN_POS_MODEL
+        chr.equip_weapon(wid, false)
+        chr.rig.connect("sound", self, "_on_rig_sound")
+        gun_node = chr.rig
     else:
+        var gun := MeshInstance.new()
+        var gm := CubeMesh.new()
+        gm.size = Vector3(0.1, 0.12, 0.7)
+        gun.mesh = gm
         gun.translation = Vector3(0.4, 1.3, -0.5)
-    gun.material_override = FX.make_mat(Color(0.1, 0.1, 0.1))
-    add_child(gun)
-    gun_node = gun
+        gun.material_override = FX.make_mat(Color(0.1, 0.1, 0.1))
+        add_child(gun)
+        gun_node = gun
 
     arm = SpringArm.new()
     arm.spring_length = 3.4
@@ -132,10 +142,24 @@ func _input(event: InputEvent) -> void:
             jump_out()
         elif mode == "fall" and air_t > 1.0:
             open_chute()
+    if event is InputEventKey and event.pressed and not event.echo and mode == "ground":
+        var m = get_tree().current_scene
+        if "started" in m and m.started:
+            if event.scancode == KEY_1:
+                select_weapon("pistol")
+            elif event.scancode == KEY_2:
+                select_weapon("rifle")
+            elif event.scancode == KEY_3:
+                select_weapon("shotgun")
+    if event is InputEventMouseButton and event.pressed and mode == "ground" and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+        if event.button_index == BUTTON_WHEEL_UP:
+            cycle_weapon(-1)
+        elif event.button_index == BUTTON_WHEEL_DOWN:
+            cycle_weapon(1)
     if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
         rotate_y(-event.relative.x * MOUSE_SENS)
         pitch = clamp(pitch - event.relative.y * MOUSE_SENS, -1.3, 1.2)
-        arm.rotation.x = pitch
+        arm.rotation.x = pitch + cam_kick
 
 
 func _physics_process(delta: float) -> void:
@@ -155,14 +179,32 @@ func _physics_process(delta: float) -> void:
 
     fire_cd = max(fire_cd - delta, 0.0)
 
+    cam_kick = lerp(cam_kick, 0.0, min(delta * 9.0, 1.0))
+    arm.rotation.x = pitch + cam_kick
+    dry_t = max(dry_t - delta, 0.0)
     if reloading:
         reload_t -= delta
         if reload_t <= 0.0:
-            var need: int = MAG_SIZE - ammo
-            var take: int = int(min(need, reserve))
-            ammo += take
-            reserve -= take
-            reloading = false
+            var mag: int = int(wdata["mag"])
+            if wid == "shotgun":
+                if reserve > 0 and ammo < mag:
+                    ammo += 1
+                    reserve -= 1
+                if ammo >= mag or reserve <= 0:
+                    reloading = false
+                    if chr != null and chr.rig != null:
+                        chr.rig.cancel()
+                    _snd("pump", null, -6.0)
+                else:
+                    reload_t = float(wdata["reload"])
+            else:
+                var need: int = mag - ammo
+                var take: int = int(min(need, reserve))
+                ammo += take
+                reserve -= take
+                reloading = false
+                if chr != null and chr.rig != null:
+                    chr.rig.cancel()
 
     velocity.y -= GRAVITY * delta
     if is_on_floor() and Input.is_key_pressed(KEY_SPACE):
@@ -205,8 +247,10 @@ func _physics_process(delta: float) -> void:
 
     if Input.is_key_pressed(KEY_R):
         start_reload()
-    if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(BUTTON_LEFT):
+    var click: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(BUTTON_LEFT)
+    if click and (bool(wdata["auto"]) or not trigger_prev):
         shoot()
+    trigger_prev = click
 
 
 func enter_vehicle(v) -> void:
@@ -270,43 +314,111 @@ func _drive(delta: float) -> void:
     cam.fov = lerp(cam.fov, 70.0 + clamp(abs(vehicle.speed) / 30.0, 0.0, 1.0) * 14.0, min(delta * 3.0, 1.0))
 
 
+func _init_weapons() -> void:
+    for id in Weapons.LIST:
+        var d: Dictionary = Weapons.get_data(id)
+        wstate[id] = [int(d["mag"]), int(d["reserve"])]
+    wid = "rifle"
+    wdata = Weapons.get_data(wid)
+    ammo = wstate[wid][0]
+    reserve = wstate[wid][1]
+
+
+func select_weapon(id: String) -> void:
+    if id == wid or not Weapons.DATA.has(id) or mode != "ground" or not alive:
+        return
+    wstate[wid] = [ammo, reserve]
+    reloading = false
+    wid = id
+    wdata = Weapons.get_data(id)
+    ammo = wstate[id][0]
+    reserve = wstate[id][1]
+    fire_cd = 0.35
+    if chr != null:
+        chr.equip_weapon(id, true)
+        if not chr.rig.is_connected("sound", self, "_on_rig_sound"):
+            chr.rig.connect("sound", self, "_on_rig_sound")
+        gun_node = chr.rig
+
+
+func cycle_weapon(dir: int) -> void:
+    var i: int = Weapons.LIST.find(wid)
+    i = (i + dir + Weapons.LIST.size()) % Weapons.LIST.size()
+    select_weapon(Weapons.LIST[i])
+
+
+func _on_rig_sound(sname: String) -> void:
+    _snd(sname, null, -5.0, rand_range(0.97, 1.03))
+
+
 func start_reload() -> void:
-    if reloading or reserve <= 0 or ammo >= MAG_SIZE:
+    if reloading or reserve <= 0 or ammo >= int(wdata["mag"]):
         return
     reloading = true
-    reload_t = RELOAD_TIME
-    _snd("reload", null, -4.0)
+    reload_t = float(wdata["reload"])
+    if chr != null and chr.rig != null:
+        chr.rig.start_reload()
+    else:
+        _snd("reload", null, -4.0)
 
 
 func shoot() -> void:
-    if fire_cd > 0.0 or reloading:
+    if fire_cd > 0.0:
         return
+    if reloading:
+        # a escopeta pode ser interrompida para atirar
+        if wid == "shotgun" and ammo > 0:
+            reloading = false
+            if chr != null and chr.rig != null:
+                chr.rig.cancel()
+        else:
+            return
     if ammo <= 0:
+        if dry_t <= 0.0:
+            _snd(str(wdata["dry"]), null, -4.0)
+            dry_t = 0.4
         start_reload()
         return
     ammo -= 1
-    fire_cd = FIRE_DELAY
-    _snd("shot", null, -3.0, rand_range(0.95, 1.05))
+    fire_cd = float(wdata["delay"])
+    _snd(str(wdata["shot"]), null, -3.0, 1.0 + rand_range(-1.0, 1.0) * float(wdata["pitch_var"]))
     if chr != null:
         chr.play_once("shoot")
+        if chr.rig != null:
+            chr.rig.on_fire()
+    cam_kick += float(wdata["recoil"]) * 0.010
+    pitch = clamp(pitch + float(wdata["recoil"]) * 0.0025, -1.3, 1.2)
 
     var from: Vector3 = cam.global_transform.origin
-    var dir: Vector3 = -cam.global_transform.basis.z
-    var to: Vector3 = from + dir * 120.0
-    var hit: Dictionary = get_world().direct_space_state.intersect_ray(from, to, [self])
-    var end: Vector3 = to
-    if not hit.empty():
-        end = hit["position"]
-        var c = hit["collider"]
-        if c != null and c.has_method("take_damage"):
-            c.take_damage(DAMAGE, self)
-            _snd("hit", null, -2.0)
-
-    var mz := Vector3(0.4, 1.3, -0.9)
-    if chr != null:
-        mz = MUZZLE_MODEL
-    var muzzle: Vector3 = global_transform.xform(mz)
-    FX.tracer(get_tree().current_scene, muzzle, end)
+    var bas: Basis = cam.global_transform.basis
+    var base_dir: Vector3 = -bas.z
+    var pellets: int = int(wdata["pellets"])
+    var spread: float = float(wdata["spread"])
+    var rng_: float = float(wdata["range"])
+    var muzzle: Vector3 = global_transform.xform(MUZZLE_MODEL)
+    if chr != null and chr.rig != null:
+        muzzle = chr.rig.muzzle_global()
+    var did_hit := false
+    for i in range(pellets):
+        var dir: Vector3 = base_dir
+        if pellets > 1 or spread > 0.0:
+            dir = (base_dir + bas.x * rand_range(-spread, spread) + bas.y * rand_range(-spread, spread)).normalized()
+        var to: Vector3 = from + dir * rng_
+        var hit: Dictionary = get_world().direct_space_state.intersect_ray(from, to, [self])
+        var end: Vector3 = to
+        if not hit.empty():
+            end = hit["position"]
+            var c = hit["collider"]
+            if c != null and c.has_method("take_damage"):
+                var dmg: float = float(wdata["damage"])
+                if pellets > 1:
+                    dmg *= clamp(1.25 - from.distance_to(end) / rng_ * 1.4, 0.2, 1.0)
+                c.take_damage(dmg, self)
+                did_hit = true
+        if i < 3:
+            FX.tracer(get_tree().current_scene, muzzle, end, wdata["tracer"])
+    if did_hit:
+        _snd("hit", null, -2.0)
     var mn = get_tree().current_scene
     if mn.has_method("alert"):
         mn.alert(muzzle, self)
@@ -334,6 +446,9 @@ func heal(amount: float) -> void:
 
 func add_ammo(n: int) -> void:
     reserve += n
+    for id in wstate:
+        if id != wid:
+            wstate[id][1] += int(n * (0.5 if id == "pistol" else 0.25))
 
 
 # ---------------------------------------------------------------- avião e paraquedas

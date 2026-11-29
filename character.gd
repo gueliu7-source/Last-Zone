@@ -21,6 +21,9 @@ var outlines: Array = []     # [cel_material, outline_material]
 var lod := 0                 # 0 perto (contorno + animação), 1 médio (sem contorno), 2 longe (sem contorno, animação parada)
 var current := ""
 var lock := 0.0
+var rig = null               # arma na mão (weapon_rig.gd)
+var skeleton: Skeleton = null
+const WeaponRig = preload("res://weapon_rig.gd")
 
 
 # Retorna false se o arquivo não existir (aí o jogo usa o boneco simples).
@@ -51,6 +54,7 @@ func setup(path: String, height: float, yaw_deg: float, outline_world: float) ->
     _style(model_root, outline_world / s)
     anim = _find_anim(model_root)
     AnimExtra.apply(anim)
+    skeleton = _find_skel(model_root)
     play("idle")
     return true
 
@@ -93,12 +97,36 @@ func set_lod(l: int) -> void:
     if l == lod or lod == -1 or current == "death":
         return
     lod = l
+    if rig != null:
+        rig.set_ik(l == 0 and current != "death")
     for e in outlines:
         e[0].next_pass = e[1] if l == 0 else null
     if anim != null and current != "death":
         if l >= 2:
             anim.advance(0.03)      # aplica a pose atual antes de pausar (senão fica em T)
         anim.playback_active = (l < 2)
+
+
+func _find_skel(node: Node):
+    if node is Skeleton:
+        return node
+    for c in node.get_children():
+        var r = _find_skel(c)
+        if r != null:
+            return r
+    return null
+
+
+# Coloca uma arma na mão do personagem (cria o rig na primeira vez)
+func equip_weapon(id: String, draw: bool = true) -> void:
+    if skeleton == null:
+        return
+    if rig == null:
+        rig = WeaponRig.new()
+        add_child(rig)
+        rig.setup(self, skeleton)
+        rig.set_ik(lod == 0)
+    rig.equip(id, draw)
 
 
 func _find_anim(node: Node):
@@ -153,6 +181,10 @@ var jumped := false
 func locomote(moving: bool, sprinting: bool, on_floor: bool, vy: float, delta: float) -> void:
     if current == "death":
         return
+    if rig != null:
+        rig.run_amt = move_toward(rig.run_amt, 1.0 if (moving and not sprinting) else 0.0, delta * 6.0)
+        rig.sprint_amt = move_toward(rig.sprint_amt, 1.0 if (moving and sprinting) else 0.0, delta * 6.0)
+        rig.air_amt = move_toward(rig.air_amt, 0.0 if (on_floor and vy < 1.5) else 1.0, delta * 8.0)
     on_floor = on_floor and vy < 1.5      # subindo = não está no chão (evita piscar ao pular)
     if on_floor:
         if was_air:
