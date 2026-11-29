@@ -122,7 +122,8 @@ func _ready() -> void:
         bots.append(b)
 
     _spawn_pickups(spawns)
-    _spawn_cars()
+    if not (pieces_ok and pieces_h.EMPTY_BASE):
+        _spawn_cars()
     _build_hud()
     _start_flight()
 
@@ -216,6 +217,8 @@ func _build_island() -> void:
     var static_boxes: Array = MapData.BOXES
     if pieces_ok:
         static_boxes = pieces_h.free_boxes()      # as caixas dos prédios agora andam junto com cada peça
+        if pieces_h.EMPTY_BASE:
+            static_boxes = []                     # mapa vazio: sem troncos nem muros do mapa antigo
     if not editing:
         for b in static_boxes:
             var cs2 := CollisionShape.new()
@@ -287,11 +290,12 @@ func _find_atlas(node: Node):
 
 # Peças do mapa: o que não é peça (estradas, calçadas) + cada construção no lugar salvo no layout
 func _add_pieces(mat: Material) -> void:
-    var fx := MeshInstance.new()
-    fx.mesh = pieces_h.fixed_mesh
-    fx.material_override = mat
-    fx.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
-    add_child(fx)
+    if not pieces_h.EMPTY_BASE:
+        var fx := MeshInstance.new()
+        fx.mesh = pieces_h.fixed_mesh
+        fx.material_override = mat
+        fx.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+        add_child(fx)
     if editing:
         return      # no editor, o próprio editor monta as peças
     for it in pieces_h.load_layout():
@@ -343,6 +347,9 @@ func _style_island(node: Node, mat: Material, gmat: Material) -> void:
     if node is MeshInstance:
         if pieces_ok and node.name.begins_with("O_"):
             node.queue_free()      # as construções agora vêm do pecas.glb (cada uma é uma peça movível)
+            return
+        if pieces_ok and pieces_h.EMPTY_BASE and (node.name.begins_with("G_") or node.name.begins_with("H_") or node.name.begins_with("L_")):
+            node.queue_free()      # mapa vazio: sem mato nem árvores do mapa antigo
             return
         node.material_override = mat
         node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF

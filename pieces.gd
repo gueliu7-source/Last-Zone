@@ -4,6 +4,8 @@ extends Reference
 
 const PData = preload("res://pecas_data.gd")
 const LAYOUT_NAME = "mapa_layout.json"
+# true = o mapa começa VAZIO (só o chão). Sem mapa_layout.json não existe nenhuma construção, árvore, estrada ou mato.
+const EMPTY_BASE = true
 
 var tpl := {}            # id -> Mesh
 var fixed_mesh = null    # estradas, calçadas e chão que não são peças
@@ -105,9 +107,16 @@ func terrain_h(x: float, z: float) -> float:
 func default_layout() -> Array:
     var out := []
     for id in PData.PIECES.keys():
+        if PData.PIECES[id]["k"] == 7:
+            continue          # árvores novas não fazem parte do mapa antigo
         var p: Array = PData.PIECES[id]["p"]
         out.append([id, p[0], p[1], p[2], 0.0])
     return out
+
+
+# o mapa antigo inteiro (para importar no editor como referência)
+func old_layout() -> Array:
+    return default_layout()
 
 
 func parse_layout(text: String):
@@ -133,6 +142,8 @@ func load_layout() -> Array:
             var l = parse_layout(t)
             if l != null:
                 return l
+    if EMPTY_BASE:
+        return []
     return default_layout()
 
 
