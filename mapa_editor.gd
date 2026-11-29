@@ -96,13 +96,14 @@ func _build_hud() -> void:
     hud = CanvasLayer.new()
     add_child(hud)
     lbl_help = _make_label(Control.PRESET_TOP_LEFT, 14)
-    lbl_help.text = "EDITOR DE MAPA\n" \
-        + "Botão direito + W A S D: voar  •  Q/E: descer/subir  •  Shift: rápido  •  roda (com botão direito): velocidade\n" \
-        + "Clique: selecionar e ARRASTAR  •  roda do mouse ou R / T: girar  •  Delete: apagar\n" \
-        + "C: copiar a peça  •  N: colocar peça nova  •  1-7: categoria  •  , e . (ou PgUp/PgDn): trocar o modelo\n" \
-        + "Setas: empurrar 0,5 m  •  F: ir até a peça  •  G: grade ligada/desligada  •  Ctrl+Z: desfazer\n" \
-        + "Ctrl+S (ou F5): SALVAR  •  Esc: cancelar / sair  •  H: esconder esta ajuda\n" \
-        + "1 Prédio grande  2 Construção média  3 Construção pequena  4 Torre  5 Muro  6 Plataforma  7 Prop"
+    var t: String = "EDITOR DE MAPA\n"
+    t += "Botão direito + W A S D: voar  •  Q/E: descer/subir  •  Shift: rápido  •  roda (com botão direito): velocidade\n"
+    t += "Clique: selecionar e ARRASTAR  •  roda do mouse ou R / T: girar  •  Delete: apagar\n"
+    t += "C: copiar a peça  •  N: colocar peça nova  •  1-7: categoria  •  , e . (ou PgUp/PgDn): trocar o modelo\n"
+    t += "Setas: empurrar 0,5 m  •  F: ir até a peça  •  G: grade ligada/desligada  •  Ctrl+Z: desfazer\n"
+    t += "Ctrl+S (ou F5): SALVAR  •  Esc: cancelar / sair  •  H: esconder esta ajuda\n"
+    t += "1 Prédio grande  2 Construção média  3 Construção pequena  4 Torre  5 Muro  6 Plataforma  7 Prop"
+    lbl_help.text = t
     lbl_status = _make_label(Control.PRESET_BOTTOM_LEFT, 18)
     lbl_right = _make_label(Control.PRESET_BOTTOM_RIGHT, 16)
     lbl_msg = _make_label(Control.PRESET_CENTER_TOP, 20)

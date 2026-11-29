@@ -56,6 +56,14 @@ func make_instance(id: String, pos: Vector3, yaw_deg: float, mat, colliders: boo
     return inst
 
 
+func free_boxes() -> Array:
+    return PData.FREE_BOXES
+
+
+func boxes_of(id: String) -> Array:
+    return PData.PIECES[id]["b"]
+
+
 # quanto a base da peça fica acima do chão ao ser colocada (peças em cima de telhado/laje voltam para o chão)
 func place_dy(id: String) -> float:
     var d: float = PData.PIECES[id]["dy"]

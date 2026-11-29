@@ -1,5 +1,8 @@
 extends Control
-# Menu inicial: JOGAR ou EDITOR DE MAPA
+# Menu inicial: JOGAR ou EDITOR DE MAPA (e mostra o erro, se algum arquivo não carregar)
+
+var lbl_err: Label
+
 
 func _ready() -> void:
     Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -19,8 +22,8 @@ func _ready() -> void:
     box.rect_min_size = Vector2(360, 0)
     box.margin_left = -180
     box.margin_right = 180
-    box.margin_top = -130
-    box.margin_bottom = 130
+    box.margin_top = -150
+    box.margin_bottom = 110
     box.add_constant_override("separation", 18)
 
     var title := Label.new()
@@ -31,10 +34,10 @@ func _ready() -> void:
         title.add_font_override("font", f)
     box.add_child(title)
 
+    var bf = _font(24)
     var b1 := Button.new()
     b1.text = "JOGAR"
     b1.rect_min_size = Vector2(0, 56)
-    var bf = _font(24)
     if bf != null:
         b1.add_font_override("font", bf)
     box.add_child(b1)
@@ -53,6 +56,24 @@ func _ready() -> void:
     hint.align = Label.ALIGN_CENTER
     box.add_child(hint)
 
+    lbl_err = Label.new()
+    lbl_err.autowrap = true
+    lbl_err.add_color_override("font_color", Color(1.0, 0.6, 0.5))
+    add_child(lbl_err)
+    lbl_err.anchor_left = 0.0
+    lbl_err.anchor_right = 1.0
+    lbl_err.anchor_top = 0.72
+    lbl_err.anchor_bottom = 1.0
+    lbl_err.margin_left = 16
+    lbl_err.margin_right = -16
+    lbl_err.margin_top = 0
+    lbl_err.margin_bottom = -8
+
+    # avisa já na abertura se algum arquivo do jogo não carregou
+    var bad: Array = _bad_scripts(["res://pecas_data.gd", "res://pieces.gd", "res://mapa_editor.gd", "res://main.gd"])
+    if bad.size() > 0:
+        _show_error("Estes arquivos têm erro e não carregam: " + ", ".join(PoolStringArray(bad)))
+
 
 func _font(size_px: int):
     var data = load("res://font.ttf")
@@ -64,6 +85,51 @@ func _font(size_px: int):
     return f
 
 
+func _bad_scripts(paths: Array) -> Array:
+    var bad := []
+    for p in paths:
+        var s = load(p)
+        if s == null or not (s is Script) or not s.can_instance():
+            bad.append(p)
+    return bad
+
+
+# últimas linhas de erro do log do Godot (para eu conseguir ver o que deu errado)
+func _log_tail() -> String:
+    var path := "user://logs/godot.log"
+    var f := File.new()
+    if not f.file_exists(path) or f.open(path, File.READ) != OK:
+        return "(sem arquivo de log)"
+    var txt: String = f.get_as_text()
+    f.close()
+    var lines: PoolStringArray = txt.split("\n")
+    var out := []
+    var i: int = lines.size() - 1
+    while i >= 0 and out.size() < 12:
+        var l: String = lines[i]
+        if "ERROR" in l or "SCRIPT" in l or "Parse" in l or "Parser" in l or "res://" in l:
+            out.push_front(l.strip_edges())
+        i -= 1
+    if out.empty():
+        return "(log sem erros)"
+    return "\n".join(PoolStringArray(out))
+
+
+func _show_error(head: String) -> void:
+    var t: String = head + "\n" + _log_tail()
+    lbl_err.text = t
+    OS.clipboard = t
+
+
 func _go(editor: bool) -> void:
+    var need := ["res://main.gd"]
+    if editor:
+        need = ["res://pecas_data.gd", "res://pieces.gd", "res://mapa_editor.gd", "res://main.gd"]
+    var bad: Array = _bad_scripts(need)
+    if bad.size() > 0:
+        _show_error("NÃO deu para abrir (erro em: " + ", ".join(PoolStringArray(bad)) + "). Texto copiado — cole no chat.")
+        return
     get_tree().set_meta("modo_editor", editor)
-    get_tree().change_scene("res://main.tscn")
+    var err: int = get_tree().change_scene("res://main.tscn")
+    if err != OK:
+        _show_error("Não consegui abrir o jogo (erro %d). Texto copiado — cole no chat." % err)

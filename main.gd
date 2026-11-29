@@ -10,9 +10,6 @@ const MapData = preload("res://map_data.gd")
 const Sfx = preload("res://sfx.gd")
 const BrainScript = preload("res://brain.gd")
 const VehicleScript = preload("res://vehicle.gd")
-const PiecesScript = preload("res://pieces.gd")
-const PData = preload("res://pecas_data.gd")
-const MapEditor = preload("res://mapa_editor.gd")
 
 const PLANE_Y := 260.0
 const PLANE_SPEED := 30.0
@@ -49,6 +46,7 @@ var plane_end := Vector3.ZERO
 var was_shrinking := false
 var mat_cache := {}
 var editing := false           # true = modo EDITOR DE MAPA (sem jogador, bots, avião)
+var pieces_ok := false
 var pieces_h = null            # pieces.gd: peças do mapa (prédios etc.) que podem ser movidas no editor
 var island_mat_ref = null
 var piece_nodes: Array = []
@@ -182,8 +180,11 @@ func _build_island() -> void:
     terrain_mat = _make_terrain_mat()
 
     island_mat_ref = island_mat
-    pieces_h = PiecesScript.new()
-    pieces_h.load_glb()
+    pieces_ok = false
+    var ps = load("res://pieces.gd")
+    if ps != null and ps.can_instance():
+        pieces_h = ps.new()
+        pieces_ok = pieces_h.load_glb()
 
     var root = null
     if ResourceLoader.exists("res://island.glb"):
@@ -197,7 +198,7 @@ func _build_island() -> void:
         if atlas_tex != null:
             island_mat.albedo_texture = atlas_tex
         _style_island(root, island_mat, grass_mat)
-        if pieces_h.ok:
+        if pieces_ok:
             _add_pieces(island_mat)
     else:
         # Sem o arquivo da ilha: chão plano de emergência
@@ -213,8 +214,8 @@ func _build_island() -> void:
     # Colisores de prédios, árvores, caixas... (todos num corpo só)
     var sb := StaticBody.new()
     var static_boxes: Array = MapData.BOXES
-    if pieces_h.ok:
-        static_boxes = PData.FREE_BOXES      # as caixas dos prédios agora andam junto com cada peça
+    if pieces_ok:
+        static_boxes = pieces_h.free_boxes()      # as caixas dos prédios agora andam junto com cada peça
     if not editing:
         for b in static_boxes:
             var cs2 := CollisionShape.new()
@@ -306,24 +307,32 @@ func _compute_cover(static_boxes: Array) -> void:
         if b[4] > 2.2 and max(b[3], b[5]) > 1.5:
             cover_points.append([b[0], b[2], max(b[3], b[5]) * 0.5])
     for inst in piece_nodes:
-        for b in PData.PIECES[str(inst.get_meta("src"))]["b"]:
+        for b in pieces_h.boxes_of(str(inst.get_meta("src"))):
             if b[4] > 2.2 and max(b[3], b[5]) > 1.5:
                 var w: Vector3 = inst.transform.xform(Vector3(b[0], b[1], b[2]))
                 cover_points.append([w.x, w.z, max(b[3], b[5]) * 0.5])
+
+
+func _editor_error(text: String) -> void:
+    var cl := CanvasLayer.new()
+    add_child(cl)
+    var l := Label.new()
+    l.text = text + "\n\nFeche a janela e abra o jogo de novo."
+    cl.add_child(l)
 
 
 func _start_editor() -> void:
     _setup_environment()
     env.fog_enabled = false
     _build_island()
-    if pieces_h == null or not pieces_h.ok:
-        var cl := CanvasLayer.new()
-        add_child(cl)
-        var l := Label.new()
-        l.text = "Arquivos do editor não encontrados (pecas.glb / pecas_data.gd).\nCopie todos os arquivos da atualização para a raiz do projeto."
-        cl.add_child(l)
+    if not pieces_ok:
+        _editor_error("Arquivos do editor não carregaram (pecas.glb / pecas_data.gd / pieces.gd).")
         return
-    var ed = MapEditor.new()
+    var es = load("res://mapa_editor.gd")
+    if es == null or not es.can_instance():
+        _editor_error("O script do editor (mapa_editor.gd) tem erro.")
+        return
+    var ed = es.new()
     ed.main = self
     ed.pieces = pieces_h
     ed.mat = island_mat_ref
@@ -332,7 +341,7 @@ func _start_editor() -> void:
 
 func _style_island(node: Node, mat: Material, gmat: Material) -> void:
     if node is MeshInstance:
-        if pieces_h != null and pieces_h.ok and node.name.begins_with("O_"):
+        if pieces_ok and node.name.begins_with("O_"):
             node.queue_free()      # as construções agora vêm do pecas.glb (cada uma é uma peça movível)
             return
         node.material_override = mat
