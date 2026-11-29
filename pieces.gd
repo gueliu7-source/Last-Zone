@@ -6,10 +6,12 @@ const PData = preload("res://pecas_data.gd")
 const LAYOUT_NAME = "mapa_layout.json"
 # true = o mapa começa VAZIO (só o chão). Sem mapa_layout.json não existe nenhuma construção, árvore, estrada ou mato.
 const EMPTY_BASE = true
+const GROUND_Y = 0.5       # igual a Chao.GROUND_Y
 
 var tpl := {}            # id -> Mesh
 var fixed_mesh = null    # estradas, calçadas e chão que não são peças
 var ok := false
+var extra := {}          # chão e estradas lidos do layout (versão 2)
 
 
 func load_glb() -> bool:
@@ -85,6 +87,13 @@ func palette_of_kind(k: int) -> Array:
 # ---------------------------------------------------------------- altura do chão (mesma malha do terreno)
 
 func terrain_h(x: float, z: float) -> float:
+    if EMPTY_BASE:
+        return GROUND_Y          # chão plano do mapa novo
+    return old_terrain_h(x, z)
+
+
+# altura do terreno da ilha antiga (usada só para converter o mapa antigo e layouts versão 1)
+func old_terrain_h(x: float, z: float) -> float:
     var n: int = PData.GRID_N
     var u: float = clamp((x - PData.GRID_ORIGIN) / PData.GRID_STEP, 0.0, n - 1.0001)
     var v: float = clamp((z - PData.GRID_ORIGIN) / PData.GRID_STEP, 0.0, n - 1.0001)
@@ -116,7 +125,10 @@ func default_layout() -> Array:
 
 # o mapa antigo inteiro (para importar no editor como referência)
 func old_layout() -> Array:
-    return default_layout()
+    var out := []
+    for e in default_layout():
+        out.append([e[0], e[1], e[2] - old_terrain_h(e[1], e[3]) + GROUND_Y, e[3], e[4]])
+    return out
 
 
 func parse_layout(text: String):
@@ -127,9 +139,14 @@ func parse_layout(text: String):
     if typeof(d) != TYPE_DICTIONARY or not d.has("itens"):
         return null
     var out := []
+    var ver: int = int(d.get("versao", 1))
+    extra = d
     for it in d["itens"]:
         if typeof(it) == TYPE_ARRAY and it.size() >= 5 and PData.PIECES.has(str(it[0])):
-            out.append([str(it[0]), float(it[1]), float(it[2]), float(it[3]), float(it[4])])
+            var y: float = float(it[2])
+            if ver < 2 and EMPTY_BASE:
+                y = y - old_terrain_h(float(it[1]), float(it[3])) + GROUND_Y     # layout antigo: ajusta para o chão plano
+            out.append([str(it[0]), float(it[1]), y, float(it[3]), float(it[4])])
     return out
 
 
@@ -147,16 +164,19 @@ func load_layout() -> Array:
     return default_layout()
 
 
-func layout_text(list: Array) -> String:
+func layout_text(list: Array, ex: Dictionary = {}) -> String:
     var items := []
     for it in list:
         items.append([it[0], stepify(it[1], 0.01), stepify(it[2], 0.01), stepify(it[3], 0.01), stepify(it[4], 0.1)])
-    return JSON.print({"versao": 1, "itens": items})
+    var d := {"versao": 2, "itens": items}
+    for k in ex.keys():
+        d[k] = ex[k]
+    return JSON.print(d)
 
 
 # salva em user:// e ao lado do .exe; copia para a área de transferência; devolve os caminhos salvos
-func save_layout(list: Array) -> Array:
-    var text: String = layout_text(list)
+func save_layout(list: Array, ex: Dictionary = {}) -> Array:
+    var text: String = layout_text(list, ex)
     var saved := []
     var paths := ["user://" + LAYOUT_NAME, OS.get_executable_path().get_base_dir() + "/" + LAYOUT_NAME]
     for p in paths:

@@ -50,6 +50,8 @@ var pieces_ok := false
 var pieces_h = null            # pieces.gd: peças do mapa (prédios etc.) que podem ser movidas no editor
 var island_mat_ref = null
 var piece_nodes: Array = []
+const ChaoScript = preload("res://chao.gd")
+var chao = null           # chão editável (chao.gd)
 var terrain_mat = null     # material do chão de grama (textura repetida); null = usa só a cor dos vértices
 var kills := 0
 var rank := 0
@@ -93,7 +95,7 @@ func _ready() -> void:
     _setup_audio()
     _build_island()
 
-    var pool: Array = MapData.SPAWNS.duplicate()
+    var pool: Array = _ground_points(MapData.SPAWNS, 1.5)
     pool.shuffle()
     var spawns: Array = []
     for i in range(BOT_COUNT + 1):
@@ -212,6 +214,17 @@ func _build_island() -> void:
         body.translation = Vector3(0, 0.5, 0)
         add_child(body)
 
+    # Chão novo (grama/areia/... editável) e estradas
+    chao = null
+    if pieces_ok and pieces_h.EMPTY_BASE:
+        pieces_h.load_layout()
+        chao = ChaoScript.new()
+        chao.from_dict(pieces_h.extra)
+        chao.build(self)
+        chao.build_roads(self)
+        if not editing:
+            chao.build_collision(self)
+
     # Colisores de prédios, árvores, caixas... (todos num corpo só)
     var sb := StaticBody.new()
     var static_boxes: Array = MapData.BOXES
@@ -239,13 +252,18 @@ func _build_island() -> void:
     floor_cs.translation = Vector3(0, -3.0, 0)
     edge.add_child(floor_cs)
     var h: float = MapData.HALF - 2.0
-    for w in [Vector3(0, 10, h), Vector3(0, 10, -h), Vector3(h, 10, 0), Vector3(-h, 10, 0)]:
+    var hz: float = h
+    if chao != null:
+        h = chao.half_w() - 2.0
+        hz = chao.half_h() - 2.0
+        floor_bs.extents = Vector3(h + 80.0, 0.5, hz + 80.0)
+    for w in [Vector3(0, 10, hz), Vector3(0, 10, -hz), Vector3(h, 10, 0), Vector3(-h, 10, 0)]:
         var wc := CollisionShape.new()
         var wb := BoxShape.new()
         if abs(w.x) > 1.0:
-            wb.extents = Vector3(1, 20, 200)
+            wb.extents = Vector3(1, 20, 600)
         else:
-            wb.extents = Vector3(200, 20, 1)
+            wb.extents = Vector3(600, 20, 1)
         wc.shape = wb
         wc.translation = w
         edge.add_child(wc)
@@ -357,6 +375,9 @@ func _style_island(node: Node, mat: Material, gmat: Material) -> void:
             node.material_override = gmat
             node.add_to_group("grass")
         elif node.name.begins_with("T_"):
+            if pieces_ok and pieces_h.EMPTY_BASE:
+                node.queue_free()      # o chão agora é o do editor (chao.gd)
+                return
             if terrain_mat != null:
                 node.material_override = terrain_mat
             node.create_trimesh_collision()
@@ -390,6 +411,26 @@ func _nearest_car(maxd: float):
     return best
 
 
+# pontos (spawns/loot do mapa antigo) que caem sobre o chão novo; se faltar, sorteia pontos no chão
+func _ground_points(src: Array, up: float) -> Array:
+    if chao == null:
+        return src.duplicate()
+    var out := []
+    for p in src:
+        if chao.has_ground(p.x, p.z):
+            out.append(Vector3(p.x, chao.GROUND_Y + up, p.z))
+    var tries := 0
+    while out.size() < 40 and tries < 4000:
+        tries += 1
+        var x: float = rng.randf_range(-chao.half_w() + 6.0, chao.half_w() - 6.0)
+        var z: float = rng.randf_range(-chao.half_h() + 6.0, chao.half_h() - 6.0)
+        if chao.has_ground(x, z) and chao.has_ground(x + 3, z) and chao.has_ground(x - 3, z) and chao.has_ground(x, z + 3) and chao.has_ground(x, z - 3):
+            out.append(Vector3(x, chao.GROUND_Y + up, z))
+    if out.empty():
+        out.append(Vector3(0, chao.GROUND_Y + up, 0))
+    return out
+
+
 func _spawn_pickups(spawns: Array) -> void:
     var health_mat := SpatialMaterial.new()
     health_mat.albedo_color = Color(0.15, 0.9, 0.3)
@@ -404,7 +445,7 @@ func _spawn_pickups(spawns: Array) -> void:
     var box := CubeMesh.new()
     box.size = Vector3(0.7, 0.7, 0.7)
 
-    var loot: Array = MapData.LOOT.duplicate()
+    var loot: Array = _ground_points(MapData.LOOT, 0.6)
     loot.shuffle()
     for i in range(min(PICKUP_COUNT, loot.size())):
         var kind: String = "ammo"

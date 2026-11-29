@@ -48,6 +48,45 @@ var spin := {}
 var lbl_sel
 var lbl_hint
 var ui_sync := false
+var tab := "obj"
+var tab_btns: Array = []
+var box_obj
+var box_chao
+var box_rua
+var right_obj
+var right_rua
+var chk_replace
+var chk_all
+var chao
+var all_spins: Array = []
+var cur_hit = null
+# chão
+var g_list
+var g_tool
+var g_shape
+var g_size
+var g_w
+var g_h
+var g_type := 1
+var g_painting := false
+var g_last := Vector3(1e9, 0, 0)
+var g_rect_a = null
+var g_undo: Array = []
+# estradas
+var road_i := -1
+var node_i := -1
+var r_list
+var r_w
+var r_c
+var r_rad
+var r_ang
+var r_type
+var r_dragging := false
+var r_drag_pushed := false
+var r_undo: Array = []
+var rs := {}
+var lbl_node
+var opt_ntype
 const STEPS = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0]
 
 var hud
@@ -80,6 +119,7 @@ func _ready() -> void:
     ghost_mat.flags_transparent = true
     ghost_mat.albedo_color = Color(1, 1, 1, 0.6)
 
+    chao = main.chao
     _build_hud()
     _build_panels()
     _choose_kind(0)
@@ -114,6 +154,7 @@ func _build_hud() -> void:
     lbl_help = _make_label(Control.PRESET_TOP_LEFT, 14)
     lbl_help.margin_left = 312
     var t: String = "EDITOR DE MAPA — mapa vazio (só o chão)\n"
+    t += "Abas (esquerda): OBJETOS  •  CHÃO (pintar textura, tamanho e forma)  •  ESTRADAS (guias: azul reta, laranja curva, verde cruzamento)\n"
     t += "Painel esquerdo: escolha o objeto e clique no chão para colocar  •  Painel direito: mova a peça (X, Y altura, Z) e gire\n"
     t += "Botão direito + W A S D: voar  •  Q/E: descer/subir a câmera  •  Shift: rápido  •  roda (com botão direito): velocidade\n"
     t += "Clique: selecionar e ARRASTAR  •  roda do mouse ou R / T: girar  •  Delete: apagar  •  C: copiar\n"
@@ -137,7 +178,11 @@ func _update_hud(delta: float) -> void:
     msg_t -= delta
     lbl_msg.text = msg if msg_t > 0.0 else ""
     var s := ""
-    if mode == "place" and ghost_src != "":
+    if tab == "chao":
+        s = _g_status()
+    elif tab == "rua":
+        s = _r_status()
+    elif mode == "place" and ghost_src != "":
         s = "COLOCAR: %s  (#%s)   giro %d°   altura extra %.1f m\nClique para colocar  •  roda/R/T gira  •  PgUp/PgDn sobe/desce  •  , . troca o modelo  •  Esc para" % [PData.PIECES[ghost_src]["n"], ghost_src, int(ghost_yaw), ghost_lift]
     elif sel != null and is_instance_valid(sel):
         var sid: String = str(sel.get_meta("src"))
@@ -200,24 +245,13 @@ func _mouse_ground():
     var mp: Vector2 = get_viewport().get_mouse_position()
     var o: Vector3 = cam.project_ray_origin(mp)
     var d: Vector3 = cam.project_ray_normal(mp)
-    var t := 0.0
-    var prev_t := 0.0
-    while t < 1400.0:
-        var p: Vector3 = o + d * t
-        if p.y < pieces.terrain_h(p.x, p.z):
-            var lo: float = prev_t
-            var hi: float = t
-            for k in range(12):
-                var mid: float = (lo + hi) * 0.5
-                var q: Vector3 = o + d * mid
-                if q.y < pieces.terrain_h(q.x, q.z):
-                    hi = mid
-                else:
-                    lo = mid
-            return o + d * hi
-        prev_t = t
-        t += max(1.5, t * 0.012)
-    return null
+    var gy: float = pieces.terrain_h(0.0, 0.0)
+    if d.y > -0.0005:
+        return null
+    var t: float = (gy - o.y) / d.y
+    if t < 0.0 or t > 3000.0:
+        return null
+    return o + d * t
 
 
 func _local_aabb(id: String) -> AABB:
@@ -308,8 +342,27 @@ func _panel_box(left: bool, w: float):
 
 func _build_panels() -> void:
     # ---- esquerda: escolher objeto
-    var v = _panel_box(true, 300.0)
-    left_panel = v.get_parent()
+    var v0 = _panel_box(true, 300.0)
+    left_panel = v0.get_parent()
+    var trow := HBoxContainer.new()
+    v0.add_child(trow)
+    for tn in [["obj", "OBJETOS"], ["chao", "CHÃO"], ["rua", "ESTRADAS"]]:
+        var tb := Button.new()
+        tb.text = tn[1]
+        tb.toggle_mode = true
+        tb.focus_mode = Control.FOCUS_NONE
+        tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        var tf = main._make_font(15)
+        if tf != null:
+            tb.add_font_override("font", tf)
+        tb.connect("pressed", self, "_set_tab", [tn[0]])
+        trow.add_child(tb)
+        tab_btns.append(tb)
+    var v := VBoxContainer.new()
+    v.add_constant_override("separation", 5)
+    v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    v0.add_child(v)
+    box_obj = v
     _mk_label(v, "OBJETOS  (clique para colocar)", 16)
     lbl_right = _mk_label(v, "", 13)
     lbl_right.autowrap = true
@@ -341,10 +394,22 @@ func _build_panels() -> void:
     _mk_btn(v, "Parar de colocar (Esc)", self, "_stop_place")
     _mk_btn(v, "Importar o mapa antigo", self, "_import_old")
     _mk_btn(v, "Apagar TUDO (volta ao chão vazio)", self, "_clear_all")
+    chk_replace = CheckBox.new()
+    chk_replace.text = "SUBSTITUIR a peça selecionada ao clicar na lista"
+    chk_replace.focus_mode = Control.FOCUS_NONE
+    v.add_child(chk_replace)
+    chk_all = CheckBox.new()
+    chk_all.text = "...e todas as peças iguais a ela"
+    chk_all.focus_mode = Control.FOCUS_NONE
+    v.add_child(chk_all)
 
     # ---- direita: peça selecionada
-    var r = _panel_box(false, 270.0)
-    right_panel = r.get_parent()
+    var r0 = _panel_box(false, 270.0)
+    right_panel = r0.get_parent()
+    var r := VBoxContainer.new()
+    r.add_constant_override("separation", 5)
+    r0.add_child(r)
+    right_obj = r
     lbl_sel = _mk_label(r, "Nenhuma peça selecionada", 15)
     lbl_sel.autowrap = true
     var row = HBoxContainer.new()
@@ -402,6 +467,9 @@ func _build_panels() -> void:
     lbl_hint = _mk_label(r, "Dica: arraste a peça com o mouse no chão. Use SOBE/DESCE para levantar (ex.: plataforma no ar).", 13)
     lbl_hint.autowrap = true
     lbl_hint.rect_min_size = Vector2(240, 0)
+    _build_tab_chao(v0)
+    _build_tab_rua(v0, r0)
+    _set_tab("obj")
 
 
 func _on_kind_ui(i: int) -> void:
@@ -415,6 +483,10 @@ func _on_search(_t: String) -> void:
 
 func _on_pick_item(i: int) -> void:
     if i < 0 or i >= list_ids.size():
+        return
+    if chk_replace.pressed and mode != "place" and sel != null and is_instance_valid(sel):
+        _replace_sel(list_ids[i])
+        list_items.unselect_all()
         return
     pal_idx = i
     ghost_lift = 0.0
@@ -450,7 +522,29 @@ func _on_spin(v: float, key: String) -> void:
         dirty = true
 
 
+func _sync_rua_ui() -> void:
+    var nd = _r_node()
+    ui_sync = true
+    if nd == null:
+        lbl_node.text = "Nenhum ponto selecionado.\nClique num ponto (marcador) para editar."
+    else:
+        lbl_node.text = "Estrada %d, ponto %d" % [road_i + 1, node_i + 1]
+        opt_ntype.select(int(nd[2]))
+        if not rs["x"].get_line_edit().has_focus():
+            rs["x"].value = nd[0]
+        if not rs["z"].get_line_edit().has_focus():
+            rs["z"].value = nd[1]
+        if not rs["rad"].get_line_edit().has_focus():
+            rs["rad"].value = nd[3]
+    ui_sync = false
+
+
 func _sync_ui() -> void:
+    if tab == "rua":
+        _sync_rua_ui()
+        return
+    if tab != "obj":
+        return
     var has: bool = sel != null and is_instance_valid(sel)
     if has:
         var sid: String = str(sel.get_meta("src"))
@@ -476,7 +570,7 @@ func _sync_ui() -> void:
 func _over_ui() -> bool:
     var mp: Vector2 = get_viewport().get_mouse_position()
     for p in [left_panel, right_panel]:
-        if p != null and p.get_global_rect().has_point(mp):
+        if p != null and p.visible and p.get_global_rect().has_point(mp):
             return true
     return false
 
@@ -487,6 +581,9 @@ func _typing() -> bool:
     for k in spin.keys():
         if spin[k].get_line_edit().has_focus():
             return true
+    for sp in all_spins:
+        if sp.get_line_edit().has_focus():
+            return true
     return false
 
 
@@ -496,6 +593,9 @@ func _drop_focus() -> void:
     for k in spin.keys():
         if spin[k].get_line_edit().has_focus():
             spin[k].get_line_edit().release_focus()
+    for sp in all_spins:
+        if sp.get_line_edit().has_focus():
+            sp.get_line_edit().release_focus()
 
 
 func _clear_all() -> void:
@@ -514,6 +614,689 @@ func _import_old() -> void:
         _spawn(str(e[0]), Vector3(e[1], e[2], e[3]), float(e[4]))
     dirty = true
     _say("Mapa antigo importado (%d peças). Ctrl+Z desfaz." % old.size())
+
+
+
+# ---------------------------------------------------------------- abas
+
+func _mk_spin(parent, mn: float, mx: float, st: float, val: float):
+    var sp := SpinBox.new()
+    sp.min_value = mn
+    sp.max_value = mx
+    sp.step = st
+    sp.value = val
+    sp.rect_min_size = Vector2(90, 0)
+    parent.add_child(sp)
+    all_spins.append(sp)
+    return sp
+
+
+func _mk_opt(parent, names: Array, sel_i: int = 0):
+    var o := OptionButton.new()
+    o.focus_mode = Control.FOCUS_NONE
+    var f = main._make_font(14)
+    if f != null:
+        o.add_font_override("font", f)
+    for n in names:
+        o.add_item(n)
+    o.select(sel_i)
+    parent.add_child(o)
+    return o
+
+
+func _mk_row(parent, text: String):
+    var h := HBoxContainer.new()
+    parent.add_child(h)
+    var l = _mk_label(h, text, 14)
+    l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    return h
+
+
+func _set_tab(t: String) -> void:
+    tab = t
+    _stop_place()
+    sel = null
+    dragging = false
+    g_painting = false
+    g_rect_a = null
+    r_dragging = false
+    box_obj.visible = t == "obj"
+    box_chao.visible = t == "chao"
+    box_rua.visible = t == "rua"
+    right_obj.visible = t == "obj"
+    right_rua.visible = t == "rua"
+    right_panel.visible = t != "chao"
+    var names := ["obj", "chao", "rua"]
+    for i in range(3):
+        tab_btns[i].pressed = names[i] == t
+    if t == "rua":
+        _r_refresh_list()
+
+
+func _replace_sel(newid: String) -> void:
+    _push_undo()
+    var targets := []
+    var old_src: String = str(sel.get_meta("src"))
+    if chk_all.pressed:
+        for it in items:
+            if is_instance_valid(it) and str(it.get_meta("src")) == old_src:
+                targets.append(it)
+    else:
+        targets.append(sel)
+    var last = null
+    for old in targets:
+        var yaw: float = float(old.get_meta("yaw"))
+        var lift: float = float(old.get_meta("lift"))
+        var p: Vector3 = old.translation
+        items.erase(old)
+        old.queue_free()
+        var n = _spawn(newid, p, yaw)
+        n.set_meta("lift", lift)
+        _put(n, p.x, p.z)
+        if old == sel:
+            last = n
+    sel = last
+    dirty = true
+    _say("%d peça(s) substituída(s) por %s (mesmo lugar e giro)" % [targets.size(), PData.PIECES[newid]["n"]])
+
+
+# ---------------------------------------------------------------- aba CHÃO
+
+func _build_tab_chao(parent) -> void:
+    var v := VBoxContainer.new()
+    v.add_constant_override("separation", 5)
+    v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    parent.add_child(v)
+    box_chao = v
+    _mk_label(v, "CHÃO: pintar, tamanho e forma", 16)
+    _mk_label(v, "Textura (clique para escolher):", 14)
+    g_list = ItemList.new()
+    g_list.rect_min_size = Vector2(0, 150)
+    g_list.focus_mode = Control.FOCUS_NONE
+    var f = main._make_font(15)
+    if f != null:
+        g_list.add_font_override("font", f)
+    for t in range(chao.TYPES.size()):
+        g_list.add_item(str(chao.TYPES[t][1]), chao.type_icon(t))
+    g_list.select(g_type)
+    g_list.connect("item_selected", self, "_on_g_type")
+    v.add_child(g_list)
+    var h1 = _mk_row(v, "Ferramenta:")
+    g_tool = _mk_opt(h1, ["Pincel", "Retângulo (arraste)"])
+    var h2 = _mk_row(v, "Formato do pincel:")
+    g_shape = _mk_opt(h2, ["Redondo", "Quadrado"])
+    var h3 = _mk_row(v, "Tamanho do pincel (m):")
+    g_size = _mk_spin(h3, 2, 200, 2, 14)
+    _mk_label(v, "Tamanho do chão (metros, largura x fundo):", 14)
+    var h4 := HBoxContainer.new()
+    v.add_child(h4)
+    g_w = _mk_spin(h4, 16, 640, 2, chao.w * chao.CELL)
+    _mk_label(h4, " x ", 14)
+    g_h = _mk_spin(h4, 16, 640, 2, chao.h * chao.CELL)
+    _mk_btn(v, "Aplicar tamanho (área nova = textura escolhida)", self, "_g_apply_size")
+    _mk_label(v, "Forma do chão (o que sobra vira água):", 14)
+    var h5 := HBoxContainer.new()
+    v.add_child(h5)
+    _mk_btn(h5, "Quadrado", self, "_g_shape", [0])
+    _mk_btn(h5, "Elipse", self, "_g_shape", [1])
+    _mk_btn(h5, "Ilha", self, "_g_shape", [2])
+    _mk_btn(v, "Preencher TUDO com a textura escolhida", self, "_g_fill_all")
+    var hint = _mk_label(v, "Pincel com a textura 'Vazio (água)' apaga o chão e cria buracos/lagos. Texturas novas: ponha PNG em texturas/ (areia.png, terra.png, pedra.png, calcada.png, concreto.png, asfalto.png).", 12)
+    hint.autowrap = true
+    hint.rect_min_size = Vector2(270, 0)
+    var sp := Control.new()
+    sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    v.add_child(sp)
+    _mk_btn(v, "SALVAR (Ctrl+S)", self, "_save")
+
+
+func _on_g_type(i: int) -> void:
+    g_type = i
+
+
+func _g_snapshot() -> Array:
+    var cp: PoolByteArray = chao.cells
+    return [chao.w, chao.h, cp]
+
+
+func _g_push() -> void:
+    g_undo.append(_g_snapshot())
+    if g_undo.size() > 30:
+        g_undo.pop_front()
+
+
+func _g_undo_do() -> void:
+    if g_undo.empty():
+        _say("Nada para desfazer no chão")
+        return
+    var sn: Array = g_undo.pop_back()
+    chao.w = sn[0]
+    chao.h = sn[1]
+    chao.cells = sn[2]
+    chao.build(main)
+    g_w.value = chao.w * chao.CELL
+    g_h.value = chao.h * chao.CELL
+    dirty = true
+    _say("Desfeito (chão)")
+
+
+func _g_apply_size() -> void:
+    _g_push()
+    chao.resize(g_w.value, g_h.value, g_type)
+    chao.build(main)
+    g_w.value = chao.w * chao.CELL
+    g_h.value = chao.h * chao.CELL
+    dirty = true
+    _say("Chão agora com %d x %d m" % [chao.w * chao.CELL, chao.h * chao.CELL])
+
+
+func _g_shape(k: int) -> void:
+    _g_push()
+    chao.apply_shape(k, g_type if g_type != 0 else 1)
+    chao.build(main)
+    dirty = true
+
+
+func _g_fill_all() -> void:
+    _g_push()
+    chao.fill_all(g_type)
+    chao.build(main)
+    dirty = true
+
+
+func _g_mouse(pressed: bool) -> void:
+    if pressed:
+        if cur_hit == null:
+            return
+        _g_push()
+        if g_tool.selected == 0:
+            g_painting = true
+            g_last = Vector3(1e9, 0, 0)
+            _g_paint_at(cur_hit)
+        else:
+            g_rect_a = Vector2(cur_hit.x, cur_hit.z)
+    else:
+        g_painting = false
+        if g_rect_a != null and cur_hit != null:
+            var r: Rect2 = chao.fill_rect(g_rect_a.x, g_rect_a.y, cur_hit.x, cur_hit.z, g_type)
+            chao.rebuild_rect(r)
+            dirty = true
+        g_rect_a = null
+
+
+func _g_paint_at(hit) -> void:
+    var step: float = max(g_size.value * 0.25, 1.0)
+    if Vector2(hit.x - g_last.x, hit.z - g_last.z).length() < step:
+        return
+    g_last = hit
+    var r: Rect2 = chao.paint(hit.x, hit.z, g_size.value, g_shape.selected == 1, g_type)
+    chao.rebuild_rect(r)
+    dirty = true
+
+
+func _g_process(hit) -> void:
+    if g_painting and hit != null and g_tool.selected == 0:
+        _g_paint_at(hit)
+
+
+func _g_status() -> String:
+    var t := "CHÃO %d x %d m   textura: %s" % [chao.w * chao.CELL, chao.h * chao.CELL, chao.TYPES[g_type][1]]
+    if cur_hit != null:
+        t += "\nmouse: x %.0f  z %.0f  (agora: %s)" % [cur_hit.x, cur_hit.z, chao.TYPES[chao.get_type(chao.cell_ix(cur_hit.x), chao.cell_iz(cur_hit.z))][1]]
+    return t
+
+
+func _ring(c: Vector3, rad: float, col: Color, square: bool) -> void:
+    wire.set_color(col)
+    if square:
+        var q := [Vector3(-rad, 0, -rad), Vector3(rad, 0, -rad), Vector3(rad, 0, rad), Vector3(-rad, 0, rad)]
+        for i in range(4):
+            wire.add_vertex(c + q[i])
+            wire.add_vertex(c + q[(i + 1) % 4])
+        return
+    var n := 40
+    for i in range(n):
+        var a0: float = i * TAU / n
+        var a1: float = (i + 1) * TAU / n
+        wire.add_vertex(c + Vector3(cos(a0), 0, sin(a0)) * rad)
+        wire.add_vertex(c + Vector3(cos(a1), 0, sin(a1)) * rad)
+
+
+func _g_draw() -> void:
+    var gy: float = chao.GROUND_Y + 0.15
+    # contorno do chão
+    var hw: float = chao.half_w()
+    var hh: float = chao.half_h()
+    wire.set_color(Color(1, 1, 1, 1))
+    var cs := [Vector3(-hw, gy, -hh), Vector3(hw, gy, -hh), Vector3(hw, gy, hh), Vector3(-hw, gy, hh)]
+    for i in range(4):
+        wire.add_vertex(cs[i])
+        wire.add_vertex(cs[(i + 1) % 4])
+    if cur_hit == null:
+        return
+    if g_tool.selected == 0:
+        _ring(Vector3(cur_hit.x, gy, cur_hit.z), g_size.value * 0.5, Color(1, 0.9, 0.1), g_shape.selected == 1)
+    elif g_rect_a != null:
+        var a: Vector2 = g_rect_a
+        var b := Vector2(cur_hit.x, cur_hit.z)
+        var q := [Vector3(a.x, gy, a.y), Vector3(b.x, gy, a.y), Vector3(b.x, gy, b.y), Vector3(a.x, gy, b.y)]
+        wire.set_color(Color(1, 0.9, 0.1))
+        for i in range(4):
+            wire.add_vertex(q[i])
+            wire.add_vertex(q[(i + 1) % 4])
+    else:
+        _ring(Vector3(cur_hit.x, gy, cur_hit.z), 1.5, Color(1, 0.9, 0.1), true)
+
+
+# ---------------------------------------------------------------- aba ESTRADAS
+
+func _build_tab_rua(parent, rparent) -> void:
+    var v := VBoxContainer.new()
+    v.add_constant_override("separation", 5)
+    v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    parent.add_child(v)
+    box_rua = v
+    _mk_label(v, "ESTRADAS (guias)", 16)
+    r_list = ItemList.new()
+    r_list.rect_min_size = Vector2(0, 110)
+    r_list.focus_mode = Control.FOCUS_NONE
+    var f = main._make_font(15)
+    if f != null:
+        r_list.add_font_override("font", f)
+    r_list.connect("item_selected", self, "_r_select_road")
+    v.add_child(r_list)
+    var hb := HBoxContainer.new()
+    v.add_child(hb)
+    _mk_btn(hb, "Nova estrada", self, "_r_new")
+    _mk_btn(hb, "Apagar estrada", self, "_r_del")
+    var h1 = _mk_row(v, "Largura da pista (m):")
+    r_w = _mk_spin(h1, 3, 40, 1, 8)
+    r_w.connect("value_changed", self, "_on_r_prop", ["l"])
+    var h2 = _mk_row(v, "Calçada de cada lado (m):")
+    r_c = _mk_spin(h2, 0, 10, 0.5, 2)
+    r_c.connect("value_changed", self, "_on_r_prop", ["c"])
+    var h3 = _mk_row(v, "Próximo ponto é:")
+    r_type = _mk_opt(h3, ["Reta (azul)", "Curva (laranja)", "Cruzamento (verde)"])
+    var h4 = _mk_row(v, "Raio da curva (m):")
+    r_rad = _mk_spin(h4, 2, 80, 1, 14)
+    var h5 = _mk_row(v, "Travar ângulo em:")
+    r_ang = _mk_opt(h5, ["Livre", "15°", "45°", "90°"], 1)
+    var hint = _mk_label(v, "• Clique no chão: adiciona ponto no fim da estrada.\n• Clique num ponto: seleciona e arrasta.\n• Ctrl+clique num trecho: insere ponto.\n• Delete apaga o ponto; teclas 1/2/3 mudam o tipo.\n• Segure Alt para não travar o ângulo.\nAzul = reta · Laranja = CURVA (suavizada) · Verde = CRUZAMENTO", 12)
+    hint.autowrap = true
+    hint.rect_min_size = Vector2(270, 0)
+    var sp := Control.new()
+    sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    v.add_child(sp)
+    _mk_btn(v, "SALVAR (Ctrl+S)", self, "_save")
+
+    # painel direito: ponto selecionado
+    var r := VBoxContainer.new()
+    r.add_constant_override("separation", 5)
+    rparent.add_child(r)
+    right_rua = r
+    lbl_node = _mk_label(r, "Nenhum ponto selecionado", 15)
+    lbl_node.autowrap = true
+    lbl_node.rect_min_size = Vector2(250, 0)
+    var hn = _mk_row(r, "Tipo do ponto:")
+    opt_ntype = _mk_opt(hn, ["Reta", "Curva", "Cruzamento"])
+    opt_ntype.connect("item_selected", self, "_on_node_type")
+    for key in ["x", "z", "rad"]:
+        var hr = _mk_row(r, {"x": "Leste(+)/Oeste(-)  X", "z": "Sul(+)/Norte(-)  Z", "rad": "Raio da curva (m)"}[key])
+        var sp2 = _mk_spin(hr, -2000, 2000, 0.5, 0)
+        sp2.connect("value_changed", self, "_on_node_spin", [key])
+        rs[key] = sp2
+    var hb2 := HBoxContainer.new()
+    r.add_child(hb2)
+    _mk_btn(hb2, "◄ Anterior", self, "_r_step", [-1])
+    _mk_btn(hb2, "Próximo ►", self, "_r_step", [1])
+    _mk_btn(r, "Apagar ponto (Delete)", self, "_r_del_node")
+    _mk_btn(r, "Sair do editor", self, "_try_exit")
+
+
+func _r_cur():
+    if road_i >= 0 and road_i < chao.roads.size():
+        return chao.roads[road_i]
+    return null
+
+
+func _r_node():
+    var rd = _r_cur()
+    if rd != null and node_i >= 0 and node_i < rd["p"].size():
+        return rd["p"][node_i]
+    return null
+
+
+func _r_snapshot() -> Array:
+    return [chao.roads.duplicate(true), road_i, node_i]
+
+
+func _r_push() -> void:
+    r_undo.append(_r_snapshot())
+    if r_undo.size() > 40:
+        r_undo.pop_front()
+
+
+func _r_undo_do() -> void:
+    if r_undo.empty():
+        _say("Nada para desfazer nas estradas")
+        return
+    var sn: Array = r_undo.pop_back()
+    chao.roads = sn[0]
+    road_i = sn[1]
+    node_i = sn[2]
+    _roads_changed()
+    _r_refresh_list()
+    _say("Desfeito (estradas)")
+
+
+func _roads_changed() -> void:
+    chao.build_roads(main)
+    dirty = true
+
+
+func _r_refresh_list() -> void:
+    r_list.clear()
+    for i in range(chao.roads.size()):
+        r_list.add_item("Estrada %d  (%d pontos)" % [i + 1, chao.roads[i]["p"].size()])
+    if road_i >= 0 and road_i < chao.roads.size():
+        r_list.select(road_i)
+        ui_sync = true
+        r_w.value = chao.roads[road_i]["l"]
+        r_c.value = chao.roads[road_i]["c"]
+        ui_sync = false
+
+
+func _r_select_road(i: int) -> void:
+    road_i = i
+    node_i = -1
+    _r_refresh_list()
+
+
+func _r_new() -> void:
+    _r_push()
+    chao.roads.append({"l": r_w.value, "c": r_c.value, "p": []})
+    road_i = chao.roads.size() - 1
+    node_i = -1
+    _r_refresh_list()
+    _say("Nova estrada: clique no chão para pôr o primeiro ponto")
+
+
+func _r_del() -> void:
+    if _r_cur() == null:
+        return
+    _r_push()
+    chao.roads.remove(road_i)
+    road_i = min(road_i, chao.roads.size() - 1)
+    node_i = -1
+    _roads_changed()
+    _r_refresh_list()
+
+
+func _on_r_prop(v: float, key: String) -> void:
+    if ui_sync:
+        return
+    var rd = _r_cur()
+    if rd == null:
+        return
+    _r_push()
+    rd[key] = v
+    _roads_changed()
+
+
+func _on_node_type(i: int) -> void:
+    var nd = _r_node()
+    if nd == null or ui_sync:
+        return
+    _r_push()
+    nd[2] = i
+    _roads_changed()
+
+
+func _on_node_spin(v: float, key: String) -> void:
+    var nd = _r_node()
+    if nd == null or ui_sync:
+        return
+    _r_push()
+    if key == "x":
+        nd[0] = v
+    elif key == "z":
+        nd[1] = v
+    else:
+        nd[3] = v
+    _roads_changed()
+
+
+func _r_step(d: int) -> void:
+    var rd = _r_cur()
+    if rd == null or rd["p"].empty():
+        return
+    node_i = (node_i + d + rd["p"].size()) % rd["p"].size()
+
+
+func _r_del_node() -> void:
+    var rd = _r_cur()
+    if rd == null or _r_node() == null:
+        return
+    _r_push()
+    rd["p"].remove(node_i)
+    node_i = min(node_i, rd["p"].size() - 1)
+    _roads_changed()
+    _r_refresh_list()
+
+
+func _rua_key(k: int) -> void:
+    if k == KEY_DELETE or k == KEY_BACKSPACE:
+        _r_del_node()
+    elif k >= KEY_1 and k <= KEY_3:
+        var nd = _r_node()
+        if nd != null:
+            _r_push()
+            nd[2] = k - KEY_1
+            _roads_changed()
+    elif k == KEY_LEFT or k == KEY_RIGHT or k == KEY_UP or k == KEY_DOWN:
+        var nd2 = _r_node()
+        if nd2 != null:
+            _r_push()
+            var st: float = _step_val()
+            if k == KEY_LEFT:
+                nd2[0] -= st
+            elif k == KEY_RIGHT:
+                nd2[0] += st
+            elif k == KEY_UP:
+                nd2[1] -= st
+            else:
+                nd2[1] += st
+            _roads_changed()
+    elif k == KEY_N:
+        _r_new()
+
+
+func _r_thr(hit) -> float:
+    return max(2.0, cam.translation.distance_to(hit) * 0.03)
+
+
+func _node_at(hit, thr: float):
+    var best = null
+    var bd: float = thr
+    for ri in range(chao.roads.size()):
+        var pts: Array = chao.roads[ri]["p"]
+        for ni in range(pts.size()):
+            var dd: float = Vector2(pts[ni][0] - hit.x, pts[ni][1] - hit.z).length()
+            if dd < bd:
+                bd = dd
+                best = [ri, ni]
+    return best
+
+
+# trecho mais próximo: [estrada, índice do ponto anterior, ponto projetado] ou null
+func _seg_at(hit, thr: float):
+    var best = null
+    var bd: float = thr
+    var h := Vector2(hit.x, hit.z)
+    for ri in range(chao.roads.size()):
+        var pts: Array = chao.roads[ri]["p"]
+        for ni in range(pts.size() - 1):
+            var a := Vector2(pts[ni][0], pts[ni][1])
+            var b := Vector2(pts[ni + 1][0], pts[ni + 1][1])
+            var ab: Vector2 = b - a
+            var t: float = clamp((h - a).dot(ab) / max(ab.length_squared(), 0.001), 0.0, 1.0)
+            var pr: Vector2 = a + ab * t
+            var dd: float = pr.distance_to(h)
+            if dd < bd:
+                bd = dd
+                best = [ri, ni, pr]
+    return best
+
+
+func _ang_step() -> float:
+    return [0.0, 15.0, 45.0, 90.0][r_ang.selected]
+
+
+# aplica a trava de ângulo/grade em relação ao ponto anterior (prev pode ser null)
+func _snap_pt(hit, prev):
+    var p := Vector2(hit.x, hit.z)
+    if Input.is_key_pressed(KEY_ALT):
+        return p
+    var st: float = _ang_step()
+    if prev != null and st > 0.0:
+        var d: Vector2 = p - Vector2(prev[0], prev[1])
+        var ln: float = max(stepify(d.length(), 1.0), 1.0)
+        var an: float = deg2rad(st)
+        var ang: float = round(atan2(d.y, d.x) / an) * an
+        return Vector2(prev[0], prev[1]) + Vector2(cos(ang), sin(ang)) * ln
+    return Vector2(stepify(p.x, 1.0), stepify(p.y, 1.0))
+
+
+func _r_mouse(pressed: bool) -> void:
+    if not pressed:
+        r_dragging = false
+        return
+    if cur_hit == null:
+        return
+    var thr: float = _r_thr(cur_hit)
+    var nd = _node_at(cur_hit, thr)
+    if nd != null:
+        road_i = nd[0]
+        node_i = nd[1]
+        r_dragging = true
+        r_drag_pushed = false
+        _r_refresh_list()
+        return
+    if Input.is_key_pressed(KEY_CONTROL):
+        var sg = _seg_at(cur_hit, thr * 1.5)
+        if sg != null:
+            _r_push()
+            road_i = sg[0]
+            var pr: Vector2 = sg[2]
+            chao.roads[road_i]["p"].insert(sg[1] + 1, [stepify(pr.x, 0.5), stepify(pr.y, 0.5), r_type.selected, r_rad.value])
+            node_i = sg[1] + 1
+            _roads_changed()
+            _r_refresh_list()
+            return
+    _r_push()
+    if _r_cur() == null:
+        chao.roads.append({"l": r_w.value, "c": r_c.value, "p": []})
+        road_i = chao.roads.size() - 1
+    var rd = _r_cur()
+    var prev = null
+    if not rd["p"].empty():
+        prev = rd["p"][rd["p"].size() - 1]
+    var q: Vector2 = _snap_pt(cur_hit, prev)
+    rd["p"].append([q.x, q.y, r_type.selected, r_rad.value])
+    node_i = rd["p"].size() - 1
+    _roads_changed()
+    _r_refresh_list()
+
+
+func _r_process(hit) -> void:
+    if r_dragging and hit != null:
+        var nd = _r_node()
+        if nd != null:
+            var q := Vector2(stepify(hit.x, 0.5), stepify(hit.z, 0.5))
+            if abs(q.x - nd[0]) > 0.01 or abs(q.y - nd[1]) > 0.01:
+                if not r_drag_pushed:
+                    _r_push()
+                    r_drag_pushed = true
+                nd[0] = q.x
+                nd[1] = q.y
+                _roads_changed()
+
+
+func _r_status() -> String:
+    var rd = _r_cur()
+    var s := ""
+    if rd == null:
+        return "ESTRADAS: clique no chão para começar a primeira estrada"
+    s = "Estrada %d  (%d pontos)  largura %.0f m" % [road_i + 1, rd["p"].size(), rd["l"]]
+    var nd = _r_node()
+    if nd != null:
+        s += "\nPonto %d: %s   x %.1f  z %.1f" % [node_i + 1, ["reta", "CURVA", "CRUZAMENTO"][int(nd[2])], nd[0], nd[1]]
+        if node_i > 0:
+            var pv: Array = rd["p"][node_i - 1]
+            var dv := Vector2(nd[0] - pv[0], nd[1] - pv[1])
+            s += "   trecho: %.0f m, direção %d°" % [dv.length(), int(round(rad2deg(atan2(dv.y, dv.x))))]
+    return s
+
+
+func _r_marker(p: Array, col: Color, big: bool) -> void:
+    var y: float = chao.GROUND_Y + 0.3
+    var c := Vector3(p[0], y, p[1])
+    var k: float = 1.0 if not big else 1.4
+    wire.set_color(col)
+    wire.add_vertex(c)
+    wire.add_vertex(c + Vector3(0, 6.0, 0))
+    var top := c + Vector3(0, 6.0, 0)
+    var t: int = int(p[2])
+    if t == 0:       # reta: quadrado
+        var q := [Vector3(-k, 0, -k), Vector3(k, 0, -k), Vector3(k, 0, k), Vector3(-k, 0, k)]
+        for i in range(4):
+            wire.add_vertex(top + q[i])
+            wire.add_vertex(top + q[(i + 1) % 4])
+    elif t == 1:     # curva: losango em pé
+        var q2 := [Vector3(k * 1.3, 0, 0), Vector3(0, k * 1.3, 0), Vector3(-k * 1.3, 0, 0), Vector3(0, -k * 1.3, 0)]
+        for i in range(4):
+            wire.add_vertex(top + q2[i])
+            wire.add_vertex(top + q2[(i + 1) % 4])
+        var q3 := [Vector3(0, 0, k * 1.3), Vector3(0, k * 1.3, 0), Vector3(0, 0, -k * 1.3), Vector3(0, -k * 1.3, 0)]
+        for i in range(4):
+            wire.add_vertex(top + q3[i])
+            wire.add_vertex(top + q3[(i + 1) % 4])
+    else:            # cruzamento: X dentro de um quadrado grande no chão
+        wire.add_vertex(top + Vector3(-k, 0, -k))
+        wire.add_vertex(top + Vector3(k, 0, k))
+        wire.add_vertex(top + Vector3(-k, 0, k))
+        wire.add_vertex(top + Vector3(k, 0, -k))
+        wire.add_vertex(top + Vector3(-k, 0, 0))
+        wire.add_vertex(top + Vector3(k, 0, 0))
+        wire.add_vertex(top + Vector3(0, 0, -k))
+        wire.add_vertex(top + Vector3(0, 0, k))
+    # base no chão
+    _ring(Vector3(p[0], chao.GROUND_Y + 0.2, p[1]), 1.2 * k, col, t != 1)
+
+
+func _r_draw() -> void:
+    var gy: float = chao.GROUND_Y + 0.3
+    var colors := [Color(0.2, 0.7, 1.0), Color(1.0, 0.55, 0.1), Color(0.2, 1.0, 0.3)]
+    for ri in range(chao.roads.size()):
+        var pts: Array = chao.roads[ri]["p"]
+        var cur: bool = ri == road_i
+        # linha das guias (pontos originais)
+        wire.set_color(Color(1, 1, 0.3) if cur else Color(0.9, 0.9, 0.9))
+        for i in range(pts.size() - 1):
+            wire.add_vertex(Vector3(pts[i][0], gy, pts[i][1]))
+            wire.add_vertex(Vector3(pts[i + 1][0], gy, pts[i + 1][1]))
+        for i in range(pts.size()):
+            var sel_node: bool = cur and i == node_i
+            _r_marker(pts[i], Color(1, 1, 0.2) if sel_node else colors[int(pts[i][2])], sel_node)
+    # prévia do próximo ponto
+    var rd = _r_cur()
+    if rd != null and cur_hit != null and not r_dragging and not rd["p"].empty():
+        var prev: Array = rd["p"][rd["p"].size() - 1]
+        var q: Vector2 = _snap_pt(cur_hit, prev)
+        wire.set_color(Color(1, 1, 1))
+        wire.add_vertex(Vector3(prev[0], gy, prev[1]))
+        wire.add_vertex(Vector3(q.x, gy, q.y))
+        _ring(Vector3(q.x, gy, q.y), 1.0, Color(1, 1, 1), true)
 
 
 # ---------------------------------------------------------------- peças
@@ -552,6 +1335,12 @@ func _push_undo() -> void:
 
 
 func _undo() -> void:
+    if tab == "chao":
+        _g_undo_do()
+        return
+    if tab == "rua":
+        _r_undo_do()
+        return
     if undo_stack.empty():
         _say("Nada para desfazer")
         return
@@ -748,9 +1537,13 @@ func _draw_wire() -> void:
     wire.clear()
     var has_sel: bool = sel != null and is_instance_valid(sel)
     var has_ghost: bool = ghost != null and ghost.visible
-    if not has_sel and not has_ghost:
+    if not has_sel and not has_ghost and tab == "obj":
         return
     wire.begin(Mesh.PRIMITIVE_LINES)
+    if tab == "chao":
+        _g_draw()
+    elif tab == "rua":
+        _r_draw()
     if has_sel:
         _box_lines(sel, Color(1.0, 0.9, 0.1))
     if has_ghost:
@@ -761,7 +1554,7 @@ func _draw_wire() -> void:
 # ---------------------------------------------------------------- salvar / sair
 
 func _save() -> void:
-    var saved: Array = pieces.save_layout(_snapshot())
+    var saved: Array = pieces.save_layout(_snapshot(), chao.to_dict())
     dirty = false
     quit_armed = false
     if saved.empty():
@@ -787,7 +1580,12 @@ func _process(delta: float) -> void:
     var hit = _mouse_ground()
     if _over_ui():
         hit = null
-    if mode == "place":
+    cur_hit = hit
+    if tab == "chao":
+        _g_process(hit)
+    elif tab == "rua":
+        _r_process(hit)
+    elif mode == "place":
         _update_ghost(hit)
     elif dragging and sel != null and is_instance_valid(sel) and hit != null:
         var x: float = hit.x + drag_off.x
@@ -830,6 +1628,10 @@ func _on_mouse_button(e) -> void:
             Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
         else:
             Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+    elif e.button_index == BUTTON_LEFT and tab == "chao":
+        _g_mouse(e.pressed and not looking)
+    elif e.button_index == BUTTON_LEFT and tab == "rua":
+        _r_mouse(e.pressed and not looking)
     elif e.button_index == BUTTON_LEFT:
         if e.pressed and not looking:
             if mode == "place":
@@ -859,6 +1661,10 @@ func _on_mouse_button(e) -> void:
 
 func _on_key(e) -> void:
     var k: int = e.scancode
+    if tab != "obj" and not e.control and not (k in [KEY_ESCAPE, KEY_H, KEY_F5, KEY_G]):
+        if tab == "rua":
+            _rua_key(k)
+        return
     if e.control and k == KEY_S:
         _save()
     elif e.control and k == KEY_Z:
@@ -870,6 +1676,9 @@ func _on_key(e) -> void:
     elif k == KEY_ESCAPE:
         if mode == "place":
             _stop_place()
+        elif tab == "rua" and node_i >= 0:
+            node_i = -1
+            r_dragging = false
         elif sel != null:
             sel = null
             dragging = false

@@ -52,7 +52,7 @@ func _ready() -> void:
     b2.connect("pressed", self, "_go", [true])
 
     var hint := Label.new()
-    hint.text = "O editor deixa você mover, girar, apagar e colocar construções.\nDepois salve (Ctrl+S) e me envie o arquivo mapa_layout.json."
+    hint.text = "O editor deixa você pintar o chão, mudar tamanho/forma, colocar e substituir construções e traçar estradas.\nDepois salve (Ctrl+S) e me envie o arquivo mapa_layout.json."
     hint.align = Label.ALIGN_CENTER
     box.add_child(hint)
 

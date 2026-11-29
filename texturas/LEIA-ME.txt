@@ -1,0 +1,3 @@
+Coloque aqui as texturas (PNG, de preferencia 512x512 sem emenda):
+areia.png  terra.png  pedra.png  calcada.png  concreto.png  asfalto.png  estrada.png (estrada = faixa: borda nas laterais e tracejado no meio)
+Elas substituem automaticamente as provisorias.
