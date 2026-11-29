@@ -10,6 +10,9 @@ const MapData = preload("res://map_data.gd")
 const Sfx = preload("res://sfx.gd")
 const BrainScript = preload("res://brain.gd")
 const VehicleScript = preload("res://vehicle.gd")
+const PiecesScript = preload("res://pieces.gd")
+const PData = preload("res://pecas_data.gd")
+const MapEditor = preload("res://mapa_editor.gd")
 
 const PLANE_Y := 260.0
 const PLANE_SPEED := 30.0
@@ -45,6 +48,10 @@ var plane_dir := Vector3.FORWARD
 var plane_end := Vector3.ZERO
 var was_shrinking := false
 var mat_cache := {}
+var editing := false           # true = modo EDITOR DE MAPA (sem jogador, bots, avião)
+var pieces_h = null            # pieces.gd: peças do mapa (prédios etc.) que podem ser movidas no editor
+var island_mat_ref = null
+var piece_nodes: Array = []
 var terrain_mat = null     # material do chão de grama (textura repetida); null = usa só a cor dos vértices
 var kills := 0
 var rank := 0
@@ -72,6 +79,11 @@ func _ready() -> void:
     Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
     OS.window_size = Vector2(1280, 720)
     OS.center_window()
+
+    editing = get_tree().has_meta("modo_editor") and bool(get_tree().get_meta("modo_editor"))
+    if editing:
+        _start_editor()
+        return
 
     bot_shift = randi() % 6
     brain = BrainScript.new()
@@ -169,6 +181,10 @@ func _build_island() -> void:
 
     terrain_mat = _make_terrain_mat()
 
+    island_mat_ref = island_mat
+    pieces_h = PiecesScript.new()
+    pieces_h.load_glb()
+
     var root = null
     if ResourceLoader.exists("res://island.glb"):
         var res = load("res://island.glb")
@@ -181,6 +197,8 @@ func _build_island() -> void:
         if atlas_tex != null:
             island_mat.albedo_texture = atlas_tex
         _style_island(root, island_mat, grass_mat)
+        if pieces_h.ok:
+            _add_pieces(island_mat)
     else:
         # Sem o arquivo da ilha: chão plano de emergência
         var body := StaticBody.new()
@@ -194,14 +212,19 @@ func _build_island() -> void:
 
     # Colisores de prédios, árvores, caixas... (todos num corpo só)
     var sb := StaticBody.new()
-    for b in MapData.BOXES:
-        var cs2 := CollisionShape.new()
-        var bs2 := BoxShape.new()
-        bs2.extents = Vector3(b[3], b[4], b[5]) * 0.5
-        cs2.shape = bs2
-        cs2.transform = Transform(Basis(Vector3(0, 1, 0), b[6]), Vector3(b[0], b[1], b[2]))
-        sb.add_child(cs2)
+    var static_boxes: Array = MapData.BOXES
+    if pieces_h.ok:
+        static_boxes = PData.FREE_BOXES      # as caixas dos prédios agora andam junto com cada peça
+    if not editing:
+        for b in static_boxes:
+            var cs2 := CollisionShape.new()
+            var bs2 := BoxShape.new()
+            bs2.extents = Vector3(b[3], b[4], b[5]) * 0.5
+            cs2.shape = bs2
+            cs2.transform = Transform(Basis(Vector3(0, 1, 0), b[6]), Vector3(b[0], b[1], b[2]))
+            sb.add_child(cs2)
     add_child(sb)
+    _compute_cover(static_boxes)
 
     # Fundo do mar (rede de segurança) e paredes invisíveis na borda do mapa
     var edge := StaticBody.new()
@@ -261,8 +284,57 @@ func _find_atlas(node: Node):
     return null
 
 
+# Peças do mapa: o que não é peça (estradas, calçadas) + cada construção no lugar salvo no layout
+func _add_pieces(mat: Material) -> void:
+    var fx := MeshInstance.new()
+    fx.mesh = pieces_h.fixed_mesh
+    fx.material_override = mat
+    fx.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    add_child(fx)
+    if editing:
+        return      # no editor, o próprio editor monta as peças
+    for it in pieces_h.load_layout():
+        var inst = pieces_h.make_instance(it[0], Vector3(it[1], it[2], it[3]), it[4], mat, true)
+        add_child(inst)
+        piece_nodes.append(inst)
+
+
+# pontos de cobertura dos bots (prédios/caixas grandes), levando em conta onde cada peça está agora
+func _compute_cover(static_boxes: Array) -> void:
+    cover_points.clear()
+    for b in static_boxes:
+        if b[4] > 2.2 and max(b[3], b[5]) > 1.5:
+            cover_points.append([b[0], b[2], max(b[3], b[5]) * 0.5])
+    for inst in piece_nodes:
+        for b in PData.PIECES[str(inst.get_meta("src"))]["b"]:
+            if b[4] > 2.2 and max(b[3], b[5]) > 1.5:
+                var w: Vector3 = inst.transform.xform(Vector3(b[0], b[1], b[2]))
+                cover_points.append([w.x, w.z, max(b[3], b[5]) * 0.5])
+
+
+func _start_editor() -> void:
+    _setup_environment()
+    env.fog_enabled = false
+    _build_island()
+    if pieces_h == null or not pieces_h.ok:
+        var cl := CanvasLayer.new()
+        add_child(cl)
+        var l := Label.new()
+        l.text = "Arquivos do editor não encontrados (pecas.glb / pecas_data.gd).\nCopie todos os arquivos da atualização para a raiz do projeto."
+        cl.add_child(l)
+        return
+    var ed = MapEditor.new()
+    ed.main = self
+    ed.pieces = pieces_h
+    ed.mat = island_mat_ref
+    add_child(ed)
+
+
 func _style_island(node: Node, mat: Material, gmat: Material) -> void:
     if node is MeshInstance:
+        if pieces_h != null and pieces_h.ok and node.name.begins_with("O_"):
+            node.queue_free()      # as construções agora vêm do pecas.glb (cada uma é uma peça movível)
+            return
         node.material_override = mat
         node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
         if node.name.begins_with("G_"):
@@ -646,6 +718,8 @@ func set_quality(q: int) -> void:
 # ---------------------------------------------------------------- lógica
 
 func _input(event: InputEvent) -> void:
+    if editing:
+        return
     if event is InputEventMouseButton and event.pressed and not game_over:
         if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
             Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -697,6 +771,8 @@ func _update_lod(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+    if editing:
+        return
     _update_lod(delta)
     var captured: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
     if not game_over:
