@@ -45,6 +45,7 @@ var plane_dir := Vector3.FORWARD
 var plane_end := Vector3.ZERO
 var was_shrinking := false
 var mat_cache := {}
+var terrain_mat = null     # material do chão de grama (textura repetida); null = usa só a cor dos vértices
 var kills := 0
 var rank := 0
 var game_over := false
@@ -166,6 +167,8 @@ func _build_island() -> void:
     var grass_mat := ShaderMaterial.new()
     grass_mat.shader = load("res://grass.shader")
 
+    terrain_mat = _make_terrain_mat()
+
     var root = null
     if ResourceLoader.exists("res://island.glb"):
         var res = load("res://island.glb")
@@ -222,6 +225,30 @@ func _build_island() -> void:
     add_child(edge)
 
 
+# Chão de grama com textura: a textura se repete no mundo e só aparece onde a cor do vértice é verde
+# (areia, estrada e áreas cinzas continuam lisas). Se a textura não carregar, devolve null e o jogo
+# usa o chão antigo (só cor de vértice).
+func _make_terrain_mat():
+    var res = load("res://grass_ground.png")
+    if res == null or not (res is Texture):
+        return null
+    var img: Image = res.get_data()
+    if img == null:
+        return null
+    if img.is_compressed():
+        img.decompress()
+    # repetir + mipmaps + filtro + anisotrópico (evita tremer/borrar de longe e em ângulo)
+    var tex := ImageTexture.new()
+    tex.create_from_image(img, Texture.FLAG_MIPMAPS | Texture.FLAG_REPEAT | Texture.FLAG_FILTER | Texture.FLAG_ANISOTROPIC_FILTER)
+    var sh = load("res://terrain.shader")
+    if sh == null:
+        return null
+    var m := ShaderMaterial.new()
+    m.shader = sh
+    m.set_shader_param("grass_tex", tex)
+    return m
+
+
 func _find_atlas(node: Node):
     if node is MeshInstance and node.mesh != null and node.mesh.get_surface_count() > 0:
         var mt = node.mesh.surface_get_material(0)
@@ -242,6 +269,8 @@ func _style_island(node: Node, mat: Material, gmat: Material) -> void:
             node.material_override = gmat
             node.add_to_group("grass")
         elif node.name.begins_with("T_"):
+            if terrain_mat != null:
+                node.material_override = terrain_mat
             node.create_trimesh_collision()
         elif node.name.begins_with("H_") or node.name.begins_with("L_"):
             var pr: PoolStringArray = node.name.split("_")
