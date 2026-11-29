@@ -1,3 +1,13 @@
-Coloque aqui as texturas (PNG, de preferencia 512x512 sem emenda):
-areia.png  terra.png  pedra.png  calcada.png  concreto.png  asfalto.png  estrada.png (estrada = faixa: borda nas laterais e tracejado no meio)
-Elas substituem automaticamente as provisorias.
+TEXTURAS DO JOGO (todas geradas, PNG que repete sem emenda)
+
+Chao / estradas (trocam as provisorias automaticamente; para usar a sua, substitua o arquivo com o mesmo nome):
+  areia.png  terra.png  pedra.png  calcada.png  concreto.png  asfalto.png  estrada.png
+  (a grama e o arquivo grass_ground.png na raiz)
+  estrada.png: bordas brancas nas laterais e tracejado amarelo no meio; repete a cada 8 m.
+
+Pecas (construcoes, arvores, props):
+  pecas_detalhe.png = 9 texturas de detalhe (4x4 celulas de 256 px):
+  folha, madeira/casca, concreto, reboco, telha, tijolo, chapa ondulada, cascalho, metal.
+  O shader pecas.shader escolhe a textura pela COR de cada face sem textura no atlas
+  (verde=folha, marrom=madeira, vermelho=telha, cinza claro=reboco, cinza=concreto, escuro=cascalho, azul/amarelo=metal).
+  Vale para qualquer peca nova.

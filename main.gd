@@ -200,9 +200,18 @@ func _build_island() -> void:
         var atlas_tex = _find_atlas(root)
         if atlas_tex != null:
             island_mat.albedo_texture = atlas_tex
+        # peças: material com textura de detalhe (folha, madeira, concreto, telha, tijolo...)
+        var psh = load("res://pecas.shader")
+        var dtex = _load_detail_tex()
+        if psh != null and dtex != null and atlas_tex != null:
+            var pmat := ShaderMaterial.new()
+            pmat.shader = psh
+            pmat.set_shader_param("atlas", atlas_tex)
+            pmat.set_shader_param("detail", dtex)
+            island_mat_ref = pmat
         _style_island(root, island_mat, grass_mat)
         if pieces_ok:
-            _add_pieces(island_mat)
+            _add_pieces(island_mat_ref)
     else:
         # Sem o arquivo da ilha: chão plano de emergência
         var body := StaticBody.new()
@@ -292,6 +301,20 @@ func _make_terrain_mat():
     m.shader = sh
     m.set_shader_param("grass_tex", tex)
     return m
+
+
+func _load_detail_tex():
+    var res = load("res://texturas/pecas_detalhe.png")
+    if res == null or not (res is Texture):
+        return null
+    var img: Image = res.get_data()
+    if img == null:
+        return null
+    if img.is_compressed():
+        img.decompress()
+    var t := ImageTexture.new()
+    t.create_from_image(img, Texture.FLAG_MIPMAPS | Texture.FLAG_FILTER)
+    return t
 
 
 func _find_atlas(node: Node):

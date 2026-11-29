@@ -116,8 +116,13 @@ func _ready() -> void:
     add_child(wire)
 
     ghost_mat = mat.duplicate()
-    ghost_mat.flags_transparent = true
-    ghost_mat.albedo_color = Color(1, 1, 1, 0.6)
+    if ghost_mat is ShaderMaterial:
+        var gsh := Shader.new()
+        gsh.code = mat.shader.code.replace("render_mode cull_disabled;", "render_mode cull_disabled, blend_mix;").replace("// GHOST: ", "")
+        ghost_mat.shader = gsh
+    else:
+        ghost_mat.flags_transparent = true
+        ghost_mat.albedo_color = Color(1, 1, 1, 0.6)
 
     chao = main.chao
     _build_hud()
