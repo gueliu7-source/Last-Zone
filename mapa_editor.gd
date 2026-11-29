@@ -219,7 +219,7 @@ func _pick():
         var inv: Transform = it.global_transform.affine_inverse()
         var lo: Vector3 = inv.xform(o)
         var ld: Vector3 = inv.basis.xform(d)
-        var hit = _local_aabb(str(it.get_meta("src"))).intersects_ray(lo, ld)
+        var hit = _local_aabb(str(it.get_meta("src"))).intersects_segment(lo, lo + ld * 3000.0)
         if hit != null:
             var wd: float = o.distance_to(it.global_transform.xform(hit))
             if wd < best_t:
