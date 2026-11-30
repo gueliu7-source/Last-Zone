@@ -7,6 +7,7 @@ signal landed
 const FX = preload("res://fx.gd")
 const CharacterScript = preload("res://character.gd")
 const Weapons = preload("res://weapons.gd")
+const Juice = preload("res://juice.gd")
 
 # Ajustes do modelo 3D (mude aqui se o modelo da outra IA vier torto ou do tamanho errado)
 const MODEL_HEIGHT := 1.75     # altura do personagem em metros
@@ -41,6 +42,8 @@ var model_path := "res://player.glb"   # o main define qual personagem antes de 
 var gun_node = null
 var wid := "rifle"
 var wdata := {}
+var armed := false          # começa sem arma: precisa achar uma
+var owned := {}             # armas que o jogador já pegou
 var wstate := {}            # munição guardada de cada arma: id -> [carregador, reserva]
 var trigger_prev := false
 var cam_kick := 0.0
@@ -55,6 +58,27 @@ var canopy = null
 var agl := 0.0
 var vehicle = null          # carro que está dirigindo (mode == "drive")
 var cshape = null
+var prev_vy := 0.0
+var was_floor := true
+var bob_t := 0.0
+var bob_amt := 0.0
+var land_dip := 0.0
+var land_vel := 0.0
+var cam_roll := 0.0
+var cam_fov := 70.0
+var fov_punch := 0.0
+var last_yaw := 0.0
+var slots := [null, null, null]     # inventário de 3 espaços: {"kind": health|ammo, "wid", "n"}
+var use_i := -1
+var use_t := 0.0
+var jump_t2 := 0.0
+var chute_t := 99.0
+var wind = null
+var shake := 0.0
+const USE_TIME := 1.4
+const STACK_MAX := {"health": 3, "ammo": 2}
+var body_yaw := 0.0     # para onde o corpo olha (a câmera é independente, como no Free Fire)
+var aim_t := 0.0
 
 
 func _ready() -> void:
@@ -106,9 +130,7 @@ func _ready() -> void:
 
     _init_weapons()
     if chr != null:
-        chr.equip_weapon(wid, false)
-        chr.rig.connect("sound", self, "_on_rig_sound")
-        gun_node = chr.rig
+        gun_node = null     # sem arma até pegar uma no chão
     else:
         var gun := MeshInstance.new()
         var gm := CubeMesh.new()
@@ -120,9 +142,9 @@ func _ready() -> void:
         gun_node = gun
 
     arm = SpringArm.new()
-    arm.spring_length = 3.4
+    arm.spring_length = 4.2
     arm.margin = 0.3
-    arm.translation = Vector3(0.7, 1.7, 0)
+    arm.translation = Vector3(0.55, 1.85, 0)
     arm.add_excluded_object(get_rid())
     add_child(arm)
 
@@ -151,6 +173,10 @@ func _input(event: InputEvent) -> void:
                 select_weapon("rifle")
             elif event.scancode == KEY_3:
                 select_weapon("shotgun")
+            elif event.scancode >= KEY_4 and event.scancode <= KEY_6:
+                use_slot(event.scancode - KEY_4)
+            elif event.scancode >= KEY_7 and event.scancode <= KEY_9:
+                drop_slot(event.scancode - KEY_7)
     if event is InputEventMouseButton and event.pressed and mode == "ground" and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
         if event.button_index == BUTTON_WHEEL_UP:
             cycle_weapon(-1)
@@ -174,10 +200,12 @@ func _physics_process(delta: float) -> void:
         _drive(delta)
         return
     if mode != "ground":
+        body_yaw = rotation.y
         _air(delta)
         return
 
     fire_cd = max(fire_cd - delta, 0.0)
+    _update_use(delta)
 
     cam_kick = lerp(cam_kick, 0.0, min(delta * 9.0, 1.0))
     arm.rotation.x = pitch + cam_kick
@@ -233,12 +261,15 @@ func _physics_process(delta: float) -> void:
 
     if chr != null:
         chr.locomote(dir.length() > 0.1, spd >= SPRINT_SPEED, is_on_floor(), velocity.y, delta)
+    _body_and_camera(delta, dir.length() > 0.1, spd >= SPRINT_SPEED)
 
     # Passos
     if dir.length() > 0.1 and is_on_floor():
         step_t -= delta
         if step_t <= 0.0:
             _snd("step", null, -9.0, rand_range(0.9, 1.1))
+            if spd >= SPRINT_SPEED:
+                Juice.dust(get_tree().current_scene, global_transform.origin, 3, 0.7)
             step_t = 0.27
             if spd < SPRINT_SPEED:
                 step_t = 0.4
@@ -248,6 +279,8 @@ func _physics_process(delta: float) -> void:
     if Input.is_key_pressed(KEY_R):
         start_reload()
     var click: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(BUTTON_LEFT)
+    if click:
+        aim_t = 0.7
     if click and (bool(wdata["auto"]) or not trigger_prev):
         shoot()
     trigger_prev = click
@@ -289,9 +322,10 @@ func leave_vehicle(forced: bool = false) -> void:
     v.stop_engine()
     vehicle = null
     mode = "ground"
+    body_yaw = rotation.y
     arm.remove_excluded_object(v.get_rid())
-    arm.spring_length = 3.4
-    arm.translation = Vector3(0.7, 1.7, 0)
+    arm.spring_length = 4.2
+    arm.translation = Vector3(0.55, 1.85, 0)
     cam.fov = 70.0
     translation = out
     velocity = Vector3.ZERO
@@ -316,35 +350,145 @@ func _drive(delta: float) -> void:
 
 func _init_weapons() -> void:
     for id in Weapons.LIST:
-        var d: Dictionary = Weapons.get_data(id)
-        wstate[id] = [int(d["mag"]), int(d["reserve"])]
+        wstate[id] = [0, 0]
     wid = "rifle"
     wdata = Weapons.get_data(wid)
-    ammo = wstate[wid][0]
-    reserve = wstate[wid][1]
+    ammo = 0
+    reserve = 0
+    armed = false
 
 
 func select_weapon(id: String) -> void:
-    if id == wid or not Weapons.DATA.has(id) or mode != "ground" or not alive:
+    if not owned.has(id) or not Weapons.DATA.has(id) or mode != "ground" or not alive:
         return
-    wstate[wid] = [ammo, reserve]
+    if armed and id == wid:
+        return
+    if armed:
+        wstate[wid] = [ammo, reserve]
     reloading = false
     wid = id
     wdata = Weapons.get_data(id)
     ammo = wstate[id][0]
     reserve = wstate[id][1]
+    armed = true
     fire_cd = 0.35
     if chr != null:
         chr.equip_weapon(id, true)
-        if not chr.rig.is_connected("sound", self, "_on_rig_sound"):
+        if chr.rig != null and not chr.rig.is_connected("sound", self, "_on_rig_sound"):
             chr.rig.connect("sound", self, "_on_rig_sound")
         gun_node = chr.rig
+        if gun_node != null:
+            gun_node.visible = true
 
 
 func cycle_weapon(dir: int) -> void:
-    var i: int = Weapons.LIST.find(wid)
-    i = (i + dir + Weapons.LIST.size()) % Weapons.LIST.size()
-    select_weapon(Weapons.LIST[i])
+    if owned.size() < 1:
+        return
+    var list := []
+    for id in Weapons.LIST:
+        if owned.has(id):
+            list.append(id)
+    var i: int = list.find(wid) if armed else -1
+    i = (i + dir + list.size()) % list.size()
+    select_weapon(list[i])
+
+
+# Pegou uma arma no chão (primeira arma: já empunha)
+func give_weapon(id: String) -> void:
+    var d: Dictionary = Weapons.get_data(id)
+    var had: bool = owned.has(id)
+    owned[id] = true
+    if armed and id == wid:
+        reserve += int(d["mag"])
+        return
+    if not had:
+        wstate[id][0] = int(d["mag"])
+        wstate[id][1] += int(d["reserve"]) / 3
+    else:
+        wstate[id][1] += int(d["mag"])
+    if not armed:
+        select_weapon(id)
+
+
+# ---- inventário (3 espaços) ----
+func slot_add(kind: String, wid_: String, n: int) -> int:
+    var added := 0
+    var maxs: int = int(STACK_MAX.get(kind, 1))
+    for sl in slots:
+        if sl != null and sl["kind"] == kind and sl["wid"] == wid_ and sl["n"] < maxs and added < n:
+            var take: int = int(min(maxs - int(sl["n"]), n - added))
+            sl["n"] += take
+            added += take
+    for i in range(slots.size()):
+        if added >= n:
+            break
+        if slots[i] == null:
+            var take2: int = int(min(maxs, n - added))
+            slots[i] = {"kind": kind, "wid": wid_, "n": take2}
+            added += take2
+    return added
+
+
+func use_slot(i: int) -> void:
+    if i < 0 or i >= slots.size() or slots[i] == null or not alive or mode != "ground":
+        return
+    var sl: Dictionary = slots[i]
+    var m = get_tree().current_scene
+    if sl["kind"] == "health":
+        if health >= 99.0:
+            if m.has_method("_toast"):
+                m._toast("VIDA JÁ ESTÁ CHEIA")
+            return
+        if use_i == i:
+            return
+        use_i = i
+        use_t = USE_TIME
+        _snd("pickup", null, -8.0, 0.8)
+    else:
+        var amt: int = int(m.Items.AMMO_AMOUNT[sl["wid"]])
+        add_ammo_for(str(sl["wid"]), amt)
+        sl["n"] -= 1
+        if sl["n"] <= 0:
+            slots[i] = null
+        _snd("pickup", null, -6.0, 1.2)
+        if m.has_method("_toast"):
+            m._toast("+%d MUNIÇÃO  %s" % [amt, str(Weapons.get_data(str(sl["wid"]))["name"])])
+
+
+func drop_slot(i: int) -> void:
+    if i < 0 or i >= slots.size() or slots[i] == null or mode != "ground":
+        return
+    var sl: Dictionary = slots[i]
+    var m = get_tree().current_scene
+    if m.has_method("drop_item"):
+        m.drop_item(str(sl["kind"]), str(sl["wid"]), int(sl["n"]), global_transform.origin + Vector3(0, 0.05, 0))
+    slots[i] = null
+    if use_i == i:
+        use_i = -1
+
+
+func _update_use(delta: float) -> void:
+    if use_i < 0:
+        return
+    if slots[use_i] == null or not alive:
+        use_i = -1
+        return
+    use_t -= delta
+    if use_t <= 0.0:
+        heal(50.0)
+        slots[use_i]["n"] -= 1
+        if slots[use_i]["n"] <= 0:
+            slots[use_i] = null
+        use_i = -1
+        Juice.dust(get_tree().current_scene, global_transform.origin + Vector3(0, 0.9, 0), 6, 0.5, Color(0.3, 1.0, 0.4, 0.7))
+        _snd("pickup", null, -4.0, 1.3)
+
+
+func add_ammo_for(id: String, n: int) -> void:
+    if armed and id == wid:
+        reserve += n
+    else:
+        wstate[id][1] += n
 
 
 func _on_rig_sound(sname: String) -> void:
@@ -352,7 +496,7 @@ func _on_rig_sound(sname: String) -> void:
 
 
 func start_reload() -> void:
-    if reloading or reserve <= 0 or ammo >= int(wdata["mag"]):
+    if not armed or reloading or reserve <= 0 or ammo >= int(wdata["mag"]):
         return
     reloading = true
     reload_t = float(wdata["reload"])
@@ -362,8 +506,55 @@ func start_reload() -> void:
         _snd("reload", null, -4.0)
 
 
+# inclinação do corpo, balanço da câmera, pouso
+func _body_and_camera(delta: float, moving: bool, sprinting: bool) -> void:
+    var floor_now: bool = is_on_floor()
+    # o corpo gira para a direção em que você anda; ao atirar, olha para onde a câmera mira
+    aim_t = max(aim_t - delta, 0.0)
+    var target_yaw: float = body_yaw
+    if aim_t > 0.0:
+        target_yaw = rotation.y
+    elif moving:
+        target_yaw = atan2(-velocity.x, -velocity.z)
+    var before: float = body_yaw
+    body_yaw = lerp_angle(body_yaw, target_yaw, min(delta * 13.0, 1.0))
+    var lv: Vector3 = Basis(Vector3.UP, body_yaw).xform_inv(velocity)
+    var turn: float = wrapf(body_yaw - before, -PI, PI) / max(delta, 0.001)
+    last_yaw = body_yaw
+    if floor_now and not was_floor and prev_vy < -5.0:
+        var st: float = clamp((-prev_vy - 5.0) / 14.0, 0.15, 1.0)
+        land_vel = -st * 1.6
+        if chr != null:
+            chr.land_squash(st)
+        Juice.landing(get_tree().current_scene, global_transform.origin, st)
+    was_floor = floor_now
+    prev_vy = velocity.y
+    if chr != null:
+        chr.body_fx(delta, lv, turn, floor_now, wrapf(body_yaw - rotation.y, -PI, PI))
+    # balanço da câmera ao andar (passo) e mola de pouso
+    var target_amt: float = 0.0
+    if moving and floor_now:
+        target_amt = 1.0 if sprinting else 0.55
+    bob_amt = lerp(bob_amt, target_amt, min(delta * 8.0, 1.0))
+    bob_t += delta * (11.5 if sprinting else 8.0) * bob_amt
+    land_vel += (-land_dip * 120.0 - land_vel * 14.0) * delta
+    land_dip += land_vel * delta
+    var bob_y: float = sin(bob_t * 2.0) * 0.035 * bob_amt
+    var bob_x: float = cos(bob_t) * 0.025 * bob_amt
+    arm.translation = Vector3(0.55 + bob_x, 1.85 + bob_y + land_dip * 0.2, 0.0)
+    var side: float = clamp(lv.x / SPRINT_SPEED, -1.0, 1.0)
+    cam_roll = lerp(cam_roll, -side * 0.028 + clamp(-turn * 0.004, -0.02, 0.02), min(delta * 6.0, 1.0))
+    cam.rotation.z = cam_roll + cos(bob_t) * 0.004 * bob_amt
+    fov_punch = max(fov_punch - delta * 14.0, 0.0)
+    var fov_t: float = 70.0
+    if sprinting and moving and floor_now:
+        fov_t = 77.0
+    cam_fov = lerp(cam_fov, fov_t, min(delta * 5.0, 1.0))
+    cam.fov = cam_fov + fov_punch
+
+
 func shoot() -> void:
-    if fire_cd > 0.0:
+    if not armed or fire_cd > 0.0:
         return
     if reloading:
         # a escopeta pode ser interrompida para atirar
@@ -381,12 +572,14 @@ func shoot() -> void:
         return
     ammo -= 1
     fire_cd = float(wdata["delay"])
+    aim_t = 0.7
     _snd(str(wdata["shot"]), null, -3.0, 1.0 + rand_range(-1.0, 1.0) * float(wdata["pitch_var"]))
     if chr != null:
         chr.play_once("shoot")
         if chr.rig != null:
             chr.rig.on_fire()
     cam_kick += float(wdata["recoil"]) * 0.010
+    fov_punch = min(fov_punch + 0.8 + float(wdata["recoil"]) * 0.12, 3.0)
     pitch = clamp(pitch + float(wdata["recoil"]) * 0.0025, -1.3, 1.2)
 
     var from: Vector3 = cam.global_transform.origin
@@ -415,10 +608,21 @@ func shoot() -> void:
                     dmg *= clamp(1.25 - from.distance_to(end) / rng_ * 1.4, 0.2, 1.0)
                 c.take_damage(dmg, self)
                 did_hit = true
+        if not hit.empty() and i < 4:
+            var hc = hit["collider"]
+            if hc != null and hc.has_method("take_damage"):
+                Juice.hit_body(get_tree().current_scene, end, dir)
+            else:
+                Juice.impact(get_tree().current_scene, end, hit["normal"])
         if i < 3:
             FX.tracer(get_tree().current_scene, muzzle, end, wdata["tracer"])
     if did_hit:
         _snd("hit", null, -2.0)
+        if get_tree().current_scene.has_method("hit_confirm"):
+            get_tree().current_scene.hit_confirm()
+    Juice.smoke(get_tree().current_scene, muzzle, base_dir)
+    if wid != "shotgun":
+        Juice.shell(get_tree().current_scene, muzzle - base_dir * 0.35, bas.x)
     var mn = get_tree().current_scene
     if mn.has_method("alert"):
         mn.alert(muzzle, self)
@@ -430,6 +634,12 @@ func take_damage(amount: float, _by = null) -> void:
     health -= amount
     if _by != null:
         _snd("hurt", null, -3.0)
+        if chr != null and mode == "ground":
+            chr.hit_react(1.0 if randf() < 0.5 else -1.0)
+        fov_punch = 2.5
+        cam_kick += 0.03
+        if get_tree().current_scene.has_method("player_hurt"):
+            get_tree().current_scene.player_hurt(amount)
     if health <= 0.0:
         health = 0.0
         if vehicle != null:
@@ -478,19 +688,67 @@ func jump_out() -> void:
         return
     mode = "fall"
     visible = true
-    velocity = Vector3(plane_vel.x, 0.0, plane_vel.z) * 0.6
     air_t = 0.0
+    jump_t2 = 0.0
+    chute_t = 99.0
+    var side := Vector3.RIGHT
+    if plane != null and is_instance_valid(plane):
+        side = Basis(Vector3.UP, plane.rotation.y).x
+        translation = plane.translation + side * 1.4 + Vector3(0, -1.8, 0)
+    velocity = Vector3(plane_vel.x, 0.0, plane_vel.z) * 0.6 + side * 3.5 + Vector3(0, 3.5, 0)
+    if gun_node != null:
+        gun_node.visible = false
     if chr != null:
-        chr.rotation_degrees = Vector3(-80, 0, 0)
+        chr.rotation_degrees = Vector3.ZERO
+    cam.fov = 58.0
+    shake = 0.5
+    _snd("chute", null, -8.0, 1.6)
+    _make_wind()
+
+
+func _make_wind() -> void:
+    wind = CPUParticles.new()
+    var m := CubeMesh.new()
+    m.size = Vector3(0.025, 1.4, 0.025)
+    var mat := SpatialMaterial.new()
+    mat.flags_unshaded = true
+    mat.flags_transparent = true
+    mat.albedo_color = Color(1, 1, 1, 0.5)
+    m.material = mat
+    wind.mesh = m
+    wind.amount = 36
+    wind.lifetime = 0.55
+    wind.local_coords = false
+    wind.emission_shape = CPUParticles.EMISSION_SHAPE_SPHERE
+    wind.emission_sphere_radius = 4.5
+    wind.direction = Vector3(0, 1, 0)
+    wind.spread = 4.0
+    wind.initial_velocity = 38.0
+    wind.gravity = Vector3.ZERO
+    wind.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    add_child(wind)
+    wind.translation = Vector3(0, 1.0, 0)
+    wind.emitting = true
+
+
+func _stop_wind() -> void:
+    if wind != null:
+        wind.emitting = false
+        get_tree().create_timer(0.8).connect("timeout", wind, "queue_free")
+        wind = null
 
 
 func open_chute() -> void:
     if mode != "fall":
         return
     mode = "chute"
-    if chr != null:
-        chr.rotation_degrees = Vector3.ZERO
+    chute_t = 0.0
+    _stop_wind()
     _make_canopy()
+    FX.pop(canopy)
+    cam.fov = 92.0         # tranco da abertura
+    shake = 1.0
+    cam_kick += 0.06
     _snd("chute", null, -2.0)
 
 
@@ -557,8 +815,30 @@ func _air(delta: float) -> void:
         velocity.x = lerp(velocity.x, dir.x * 11.0, 3.0 * delta)
         velocity.z = lerp(velocity.z, dir.z * 11.0, 3.0 * delta)
 
+    shake = max(shake - delta * 2.2, 0.0)
     if chr != null:
         chr.play("idle")
+        if mode == "chute":
+            chute_t += delta
+            var sw: float = sin(air_t * 1.5) * 0.07 + clamp(-velocity.x * 0.01, -0.08, 0.08)
+            var u: float = clamp(chute_t / 0.55, 0.0, 1.0)
+            var back: float = 1.0 + 2.2 * pow(u - 1.0, 3.0) + 1.2 * pow(u - 1.0, 2.0)   # "volta" ao ficar de pé (com leve sobra)
+            var ax: float = deg2rad(-80.0) * (1.0 - back)
+            if u >= 1.0:
+                ax = 0.0
+            chr.rotation = Vector3(ax, 0.0, sw * clamp(chute_t - 0.3, 0.0, 1.0))
+            if canopy != null:
+                canopy.rotation = Vector3(sin(air_t * 1.1) * 0.03, 0.0, lerp(canopy.rotation.z, sw * 0.6, 0.08))
+            cam.fov = lerp(cam.fov, 70.0, min(delta * 2.5, 1.0))
+        elif mode == "fall":
+            jump_t2 += delta
+            var u2: float = clamp(jump_t2 / 0.45, 0.0, 1.0)
+            var e: float = 1.0 - pow(1.0 - u2, 3.0)
+            chr.rotation = Vector3(deg2rad(-80.0) * e + sin(air_t * 3.0) * 0.07, 0.0, sin(u2 * PI) * 0.55 + sin(air_t * 2.3) * 0.08)
+            cam.fov = lerp(cam.fov, 84.0 + clamp(-velocity.y / 42.0, 0.0, 1.0) * 6.0, min(delta * 3.0, 1.0))
+    if mode == "fall" or mode == "chute":
+        cam.h_offset = rand_range(-1.0, 1.0) * 0.05 * shake
+        cam.v_offset = rand_range(-1.0, 1.0) * 0.05 * shake
     velocity = move_and_slide(velocity, Vector3.UP)
     if is_on_floor():
         _land()
@@ -566,6 +846,10 @@ func _air(delta: float) -> void:
 
 func _land() -> void:
     mode = "ground"
+    body_yaw = rotation.y
+    cam.h_offset = 0.0
+    cam.v_offset = 0.0
+    _stop_wind()
     in_air = false
     velocity = Vector3.ZERO
     if chr != null:

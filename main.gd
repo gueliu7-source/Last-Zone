@@ -10,18 +10,25 @@ const MapData = preload("res://map_data.gd")
 const Sfx = preload("res://sfx.gd")
 const BrainScript = preload("res://brain.gd")
 const VehicleScript = preload("res://vehicle.gd")
+const Items = preload("res://items.gd")
+const HudUI = preload("res://hud_ui.gd")
+const MiniMap = preload("res://minimap.gd")
+const Weapons = preload("res://weapons.gd")
+const PData = preload("res://pecas_data.gd")
 
 const PLANE_Y := 260.0
 const PLANE_SPEED := 30.0
 
-const BOT_COUNT := 15
+const BOT_COUNT := 31          # 31 bots + o jogador = 32 jogadores
 const CHARS := [
     ["Kael", "res://player.glb"], ["Raven", "res://char_raven.glb"], ["Rex", "res://char_rex.glb"],
     ["Nova", "res://char_nova.glb"], ["Blaze", "res://char_blaze.glb"], ["Jade", "res://char_jade.glb"],
     ["Neon", "res://char_neon.glb"]
 ]
 const SETTINGS_FILE := "user://settings.cfg"
-const PICKUP_COUNT := 44
+const WEAPON_ITEMS := 66
+const MEDKIT_ITEMS := 56
+const AMMO_ITEMS := 84
 
 var rng := RandomNumberGenerator.new()
 var player
@@ -31,6 +38,16 @@ var bots: Array = []
 var lod_nodes: Array = []     # [MeshInstance, é_detalhado, centro_xz] — troca detalhe por distância
 var lod_t := 0.0
 var pickups: Array = []
+var loot_spots: Array = []     # pontos de saque (dentro/perto das construções)
+var loot_done := false
+var flight_t := 0.0
+var item_cache := {}
+var pick_near: Array = []
+var pick_t := 0.0
+var toast_t := 0.0
+var lbl_toast = null
+var ui = null
+var minimap = null
 var last_region := ""
 var sfx_bank := {}
 var brain
@@ -60,6 +77,9 @@ var rank := 0
 var game_over := false
 
 var sun_light: DirectionalLight = null
+var vignette: ColorRect = null
+var hurt_t := 0.0
+var hit_t := 0.0
 var quality := 0            # 0 = normal, 1 = leve (cai de 50 fps), 2 = muito leve (cai de 30 fps)
 var lod_radius := 62.0
 var fps_timer := -4.0
@@ -98,11 +118,6 @@ func _ready() -> void:
     _setup_audio()
     _build_island()
 
-    var pool: Array = _ground_points(MapData.SPAWNS, 1.5)
-    pool.shuffle()
-    var spawns: Array = []
-    for i in range(BOT_COUNT + 1):
-        spawns.append(pool[i % pool.size()])
 
     zone = ZoneScript.new()
     add_child(zone)
@@ -118,15 +133,17 @@ func _ready() -> void:
 
     for i in range(BOT_COUNT):
         var b = BotScript.new()
-        b.translation = spawns[i + 1]
+        b.translation = Vector3(0, 300, 0)
         b.target = player
         b.zone = zone
         b.char_path = _bot_char(i)
         add_child(b)
         b.connect("bot_died", self, "_on_bot_died")
         bots.append(b)
+        # cada bot salta do avião num momento diferente (e longe de onde o jogador pula)
+        b.start_in_plane(0.8 + (float(i) + rng.randf()) / float(BOT_COUNT) * 12.0)
 
-    _spawn_pickups(spawns)
+
     if not (pieces_ok and pieces_h.EMPTY_BASE):
         _spawn_cars()
     _build_hud()
@@ -496,37 +513,154 @@ func _ground_points(src: Array, up: float) -> Array:
     return out
 
 
-func _spawn_pickups(spawns: Array) -> void:
-    var health_mat := SpatialMaterial.new()
-    health_mat.albedo_color = Color(0.15, 0.9, 0.3)
-    health_mat.emission_enabled = true
-    health_mat.emission = Color(0.15, 0.9, 0.3)
-    health_mat.emission_energy = 0.6
-    var ammo_mat := SpatialMaterial.new()
-    ammo_mat.albedo_color = Color(1.0, 0.85, 0.1)
-    ammo_mat.emission_enabled = true
-    ammo_mat.emission = Color(1.0, 0.85, 0.1)
-    ammo_mat.emission_energy = 0.6
-    var box := CubeMesh.new()
-    box.size = Vector3(0.7, 0.7, 0.7)
+func _physics_process(_delta: float) -> void:
+    if not loot_done and not editing and player != null:
+        loot_done = true
+        _build_loot()
 
-    var loot: Array = _ground_points(MapData.LOOT, 0.6)
-    loot.shuffle()
-    for i in range(min(PICKUP_COUNT, loot.size())):
-        var kind: String = "ammo"
-        if i % 2 == 0:
-            kind = "health"
-        var p: Vector3 = loot[i]
-        var mi := MeshInstance.new()
-        mi.mesh = box
-        if kind == "health":
-            mi.material_override = health_mat
-        else:
-            mi.material_override = ammo_mat
-        mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
-        mi.translation = Vector3(p.x, p.y + 0.4, p.z)
-        add_child(mi)
-        pickups.append({"node": mi, "kind": kind})
+
+# Escolhe pontos de saque dentro (construções com interior) ou ao lado (construções maciças) das peças que você colocou
+func _build_loot() -> void:
+    var space = get_world().direct_space_state
+    var spots: Array = []
+    var gy: float = 0.5
+    if chao != null:
+        gy = chao.GROUND_Y
+    for inst in piece_nodes:
+        if not is_instance_valid(inst) or not inst.has_meta("src"):
+            continue
+        var pd = PData.PIECES.get(str(inst.get_meta("src")))
+        if pd == null or int(pd["k"]) > 2:
+            continue
+        var mn: Array = pd["mn"]
+        var sz: Array = pd["sz"]
+        var yaw: float = deg2rad(float(inst.get_meta("yaw")))
+        var enter: bool = pd["b"].size() >= 10
+        var area: float = float(sz[0]) * float(sz[2])
+        var want: int = int(clamp(1 + int(area / 55.0), 1, 4))
+        for n in range(want):
+            var lp := Vector3.ZERO
+            if enter:
+                lp = Vector3(float(mn[0]) + float(sz[0]) * rng.randf_range(0.25, 0.75), 0.0, float(mn[2]) + float(sz[2]) * rng.randf_range(0.25, 0.75))
+            else:
+                var t: float = rng.randf_range(0.15, 0.85)
+                match rng.randi() % 4:
+                    0: lp = Vector3(float(mn[0]) + float(sz[0]) * t, 0.0, float(mn[2]) - 1.5)
+                    1: lp = Vector3(float(mn[0]) + float(sz[0]) * t, 0.0, float(mn[2]) + float(sz[2]) + 1.5)
+                    2: lp = Vector3(float(mn[0]) - 1.5, 0.0, float(mn[2]) + float(sz[2]) * t)
+                    _: lp = Vector3(float(mn[0]) + float(sz[0]) + 1.5, 0.0, float(mn[2]) + float(sz[2]) * t)
+            var wp: Vector3 = inst.translation + lp.rotated(Vector3.UP, yaw)
+            if chao != null and not chao.has_ground(wp.x, wp.z):
+                continue
+            var y0: float = inst.translation.y + 1.8 if enter else gy + 3.0
+            var hit: Dictionary = space.intersect_ray(Vector3(wp.x, y0, wp.z), Vector3(wp.x, gy - 1.5, wp.z))
+            if hit.empty():
+                continue
+            var hy: float = hit["position"].y
+            if enter:
+                if hy < inst.translation.y - 1.0 or hy > inst.translation.y + 2.2:
+                    continue
+            elif hy > gy + 1.2:
+                continue
+            var p3 := Vector3(wp.x, hy + 0.03, wp.z)
+            var ok := true
+            for s in spots:
+                if Vector2(s.x - p3.x, s.z - p3.z).length() < 1.3:
+                    ok = false
+                    break
+            if ok:
+                spots.append(p3)
+    if spots.size() < 60:
+        for p in _ground_points(MapData.LOOT, 0.03):
+            spots.append(p)
+    spots.shuffle()
+    loot_spots = spots
+    _spawn_pickups(spots)
+
+
+func _spawn_pickups(spots: Array) -> void:
+    var total: int = WEAPON_ITEMS + MEDKIT_ITEMS + AMMO_ITEMS
+    var k: float = min(1.0, float(spots.size()) / float(total))
+    var nw: int = int(WEAPON_ITEMS * k)
+    var nm: int = int(MEDKIT_ITEMS * k)
+    var na: int = int(AMMO_ITEMS * k)
+    var kinds: Array = []
+    var wlist: Array = ["rifle", "rifle", "pistol", "pistol", "shotgun"]
+    for i in range(nw):
+        kinds.append(["weapon", wlist[i % wlist.size()]])
+    for i in range(nm):
+        kinds.append(["health", ""])
+    for i in range(na):
+        kinds.append(["ammo", wlist[i % wlist.size()]])
+    kinds.shuffle()
+    for i in range(min(kinds.size(), spots.size())):
+        var node: Spatial = Items.make(kinds[i][0], kinds[i][1], item_cache)
+        var p: Vector3 = spots[i]
+        node.translation = p
+        node.rotation.y = rng.randf() * TAU
+        add_child(node)
+        pickups.append({"node": node, "kind": kinds[i][0], "wid": kinds[i][1], "y0": p.y, "ph": rng.randf() * TAU})
+
+
+# onde um bot vai pousar: um ponto de saque perto de onde ele saltou
+func pick_landing(from: Vector3) -> Vector3:
+    if loot_spots.empty():
+        return Vector3(rng.randf_range(-60, 60), 0.5, rng.randf_range(-60, 60))
+    var best: Array = []
+    for s in loot_spots:
+        var d: float = Vector2(s.x - from.x, s.z - from.z).length()
+        if d < 130.0:
+            best.append(s)
+    if best.empty():
+        var bd := 1e9
+        var bs: Vector3 = loot_spots[0]
+        for s in loot_spots:
+            var d2: float = Vector2(s.x - from.x, s.z - from.z).length()
+            if d2 < bd:
+                bd = d2
+                bs = s
+        return bs
+    return best[rng.randi() % best.size()]
+
+
+func _toast(text: String) -> void:
+    if lbl_toast != null:
+        lbl_toast.text = text
+        toast_t = 2.0
+
+
+# Soltar um item no chão (do inventário)
+func drop_item(kind: String, wid_: String, n: int, pos: Vector3) -> void:
+    var node: Spatial = Items.make(kind, wid_, item_cache)
+    var fwd: Vector3 = -player.global_transform.basis.z
+    var p: Vector3 = pos + fwd * 1.3
+    if chao != null and not chao.has_ground(p.x, p.z):
+        p = pos
+    node.translation = p
+    add_child(node)
+    pickups.append({"node": node, "kind": kind, "wid": wid_, "y0": p.y, "ph": rng.randf() * TAU, "n": n, "block": OS.get_ticks_msec() + 2500})
+    pick_t = 0.0
+    _toast("ITEM SOLTO")
+
+
+# Jogador pega o item? (retorna true se coletou tudo)
+func _player_collect(p: Dictionary) -> bool:
+    var wi: String = str(p["wid"])
+    match str(p["kind"]):
+        "weapon":
+            player.give_weapon(wi)
+            _toast("PEGOU: %s" % str(Weapons.get_data(wi)["name"]))
+            return true
+        _:
+            var want: int = int(p.get("n", 1))
+            var got: int = player.slot_add(str(p["kind"]), wi, want)
+            if got <= 0:
+                if toast_t <= 0.0:
+                    _toast("INVENTÁRIO CHEIO — solte um item (7/8/9)")
+                return false
+            p["n"] = want - got
+            _toast("GUARDOU: " + ("KIT MÉDICO" if p["kind"] == "health" else "MUNIÇÃO " + str(Weapons.get_data(wi)["name"])))
+            return int(p["n"]) <= 0
 
 
 # ---------------------------------------------------------------- som
@@ -737,16 +871,61 @@ func _build_hud() -> void:
     lbl_health = _make_label(Control.PRESET_BOTTOM_LEFT, 26)
     lbl_ammo = _make_label(Control.PRESET_BOTTOM_RIGHT, 26)
 
+    lbl_health.visible = false      # a barra de vida desenhada substitui o texto
+    ui = HudUI.new()
+    ui.main = self
+    ui.font = _make_font(20)
+    ui.font_s = _make_font(15)
+    hud.add_child(ui)
+    minimap = MiniMap.new()
+    minimap.main = self
+    hud.add_child(minimap)
+    minimap.build_map(chao, piece_nodes, PData)
+
     lbl_cross = _make_full_label(24)
     lbl_cross.text = "+"
     lbl_cross.visible = false
 
+    vignette = ColorRect.new()
+    vignette.set_anchors_and_margins_preset(Control.PRESET_WIDE)
+    vignette.color = Color(0.8, 0.0, 0.0, 0.0)
+    vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    hud.add_child(vignette)
+    hud.move_child(vignette, 0)
+
     lbl_center = _make_full_label(26)
+    lbl_toast = _make_label(Control.PRESET_CENTER_TOP, 24)
+    lbl_toast.margin_top = 300
+    lbl_toast.visible = false
     lbl_region = _make_label(Control.PRESET_CENTER_TOP, 22)
     lbl_region.margin_top = 40
 
 
+func player_hurt(amount: float) -> void:
+    hurt_t = clamp(hurt_t + 0.5 + amount * 0.02, 0.0, 1.0)
+
+
+func hit_confirm() -> void:
+    hit_t = 1.0
+
+
+func _animate_hud(delta: float) -> void:
+    hurt_t = max(hurt_t - delta * 2.2, 0.0)
+    hit_t = max(hit_t - delta * 5.0, 0.0)
+    if vignette != null:
+        var low: float = 0.0
+        if player.alive and player.health < 35.0:
+            low = (1.0 - player.health / 35.0) * (0.10 + 0.07 * sin(OS.get_ticks_msec() * 0.008))
+        vignette.color.a = clamp(hurt_t * 0.35 + low, 0.0, 0.55)
+    if lbl_cross != null:
+        lbl_cross.rect_pivot_offset = lbl_cross.rect_size * 0.5
+        var s: float = 1.0 + hit_t * 0.9
+        lbl_cross.rect_scale = Vector2(s, s)
+        lbl_cross.modulate = Color(1, 1, 1, 1).linear_interpolate(Color(1.0, 0.25, 0.2, 1), hit_t)
+
+
 func _update_hud(captured: bool) -> void:
+    _animate_hud(get_process_delta_time())
     var alive_count: int = _alive_bots()
     if player.alive:
         alive_count += 1
@@ -759,7 +938,9 @@ func _update_hud(captured: bool) -> void:
         q = "  (modo muito leve)"
     lbl_fps.text = "FPS: %d%s" % [Engine.get_frames_per_second(), q]
     lbl_health.text = "VIDA: %d" % int(ceil(max(player.health, 0.0)))
-    var a: String = "%s   %d / %d" % [player.wdata.get("name", "ARMA"), player.ammo, player.reserve]
+    var a: String = "SEM ARMA\nprocure nas construções"
+    if player.armed:
+        a = "%s   %d / %d" % [player.wdata.get("name", "ARMA"), player.ammo, player.reserve]
     if player.reloading:
         a += "  (recarregando...)"
     if player.mode == "drive" and player.vehicle != null:
@@ -784,7 +965,7 @@ func _update_hud(captured: bool) -> void:
         if captured:
             lbl_center.text = ""
         else:
-            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nCubos verdes = vida  •  Cubos amarelos = munição\nFique dentro da zona segura!"
+            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 troca de arma  •  4/5/6 usa item  •  7/8/9 solta item  •  Fique dentro da zona segura!"
 
 
 func _char_menu() -> String:
@@ -894,14 +1075,17 @@ func _update_lod(delta: float) -> void:
         if not is_instance_valid(b) or b.chr == null:
             continue
         var d: float = pp.distance_to(Vector2(b.translation.x, b.translation.z))
-        b.chr.set_lod(0 if d < 26.0 else (1 if d < 60.0 else 2))
+        var l0: float = 24.0 if quality == 0 else (18.0 if quality == 1 else 12.0)
+        b.chr.set_lod(0 if d < l0 else (1 if d < l0 * 2.0 else 2))
 
 
 func _process(delta: float) -> void:
     if grama != null and not editing and player != null and player.cam != null:
         var acts := [player]
+        var cp3: Vector3 = player.cam.global_transform.origin
         for b in bots:
-            acts.append(b)
+            if is_instance_valid(b) and b.phase == "ground" and b.translation.distance_squared_to(cp3) < 2500.0:
+                acts.append(b)
         grama.update(delta, player.cam.global_transform.origin, acts)
     if editing:
         return
@@ -929,6 +1113,7 @@ func _process(delta: float) -> void:
 
     # Avião: voa em linha reta; se o jogador não pular, é lançado no fim da rota
     if plane != null and is_instance_valid(plane):
+        flight_t += delta
         plane.translation += plane_dir * PLANE_SPEED * delta
         if player.mode == "plane" and (plane.translation - plane_end).dot(plane_dir) > 0.0:
             player.jump_out()
@@ -946,18 +1131,38 @@ func _process(delta: float) -> void:
         elif playing and quality == 1 and Engine.get_frames_per_second() < 30:
             set_quality(2)
 
-    # Itens: girar e coletar
-    for p in pickups.duplicate():
+    # Itens: só os que estão perto giram e podem ser pegos; os longe ficam escondidos
+    pick_t -= delta
+    if pick_t <= 0.0:
+        pick_t = 0.25
+        pick_near.clear()
+        var pp3: Vector3 = player.translation
+        var vr: float = 70.0 if quality == 0 else 45.0
+        for p in pickups:
+            var pn = p["node"]
+            var dd: float = Vector2(pn.translation.x - pp3.x, pn.translation.z - pp3.z).length()
+            pn.visible = dd < vr
+            if dd < 28.0:
+                pick_near.append(p)
+    var bt: float = OS.get_ticks_msec() * 0.001
+    for p in pick_near.duplicate():
         var node = p["node"]
-        node.rotate_y(delta * 2.0)
-        if player.alive and node.translation.distance_to(player.translation + Vector3(0, 0.8, 0)) < 1.8:
-            if p["kind"] == "health":
-                player.heal(40.0)
-            else:
-                player.add_ammo(30)
-            snd("pickup", null, -4.0)
-            pickups.erase(p)
-            node.queue_free()
+        if not pickups.has(p) or not is_instance_valid(node):
+            pick_near.erase(p)
+            continue
+        node.rotate_y(delta * 1.4)
+        node.translation.y = float(p["y0"]) + 0.03 + sin(bt * 2.6 + float(p["ph"])) * 0.03
+        if int(p.get("block", 0)) > OS.get_ticks_msec():
+            continue
+        if player.alive and player.mode == "ground" and node.translation.distance_to(player.translation) < 1.7:
+            if _player_collect(p):
+                snd("pickup", null, -4.0)
+                pickups.erase(p)
+                pick_near.erase(p)
+                node.queue_free()
+    toast_t -= delta
+    if lbl_toast != null:
+        lbl_toast.visible = toast_t > 0.0
 
     # Dano da zona
     var dps: float = zone.damage_per_second()
@@ -967,7 +1172,7 @@ func _process(delta: float) -> void:
     if player.alive and (player.mode == "ground" or player.mode == "drive") and zone.is_outside(player.translation):
         player.take_damage(dps * delta, null)
     for b in bots:
-        if zone.active and is_instance_valid(b) and b.alive and zone.is_outside(b.translation):
+        if zone.active and is_instance_valid(b) and b.alive and b.phase == "ground" and zone.is_outside(b.translation):
             b.take_damage(dps * delta, null)
 
     # Vitória

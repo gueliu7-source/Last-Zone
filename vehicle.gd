@@ -1,4 +1,5 @@
 extends KinematicBody
+const Juice = preload("res://juice.gd")
 # Carro dirigível (movimento arcade, leve para PCs fracos).
 # Frente do carro = -Z (padrão do Godot). Se existir res://car.glb ele é usado no lugar do carro simples.
 
@@ -29,6 +30,10 @@ var hit_cd := {}
 var on_road := false
 var smoke_t := 0.0
 var smoke_left := 0.0
+var prev_speed := 0.0
+var pitch_sq := 0.0
+var t_v := 0.0
+var dust_t := 0.0
 
 
 func _ready() -> void:
@@ -257,8 +262,24 @@ func _physics_process(delta: float) -> void:
     var sl: Vector3 = _ground_normal()
     var tx: float = clamp(atan(sl.x), -0.5, 0.5)
     var tz: float = clamp(-atan(sl.y), -0.4, 0.4)
+    # suspensão: agacha ao acelerar/frear, balança de leve em movimento
+    var acc: float = (speed - prev_speed) / max(delta, 0.001)
+    prev_speed = speed
+    pitch_sq = lerp(pitch_sq, clamp(acc * 0.0035, -0.07, 0.07), min(delta * 7.0, 1.0))
+    t_v += delta
+    var sp01: float = clamp(abs(speed) / 20.0, 0.0, 1.0)
+    body_vis.translation.y = sin(t_v * 38.0) * 0.004 * sp01 + (0.01 if not on_road else 0.0) * sin(t_v * 23.0) * sp01
+    tx += pitch_sq
+    tz += sin(t_v * 3.1) * 0.004 * sp01
     body_vis.rotation.x = lerp(body_vis.rotation.x, tx, min(delta * 6.0, 1.0))
     body_vis.rotation.z = lerp(body_vis.rotation.z, tz - st * speed * 0.004, min(delta * 6.0, 1.0))
+
+    # poeira nas rodas fora da estrada e na derrapagem
+    dust_t -= delta
+    if dust_t <= 0.0 and is_on_floor() and (abs(speed) > 6.0 and (not on_road or hb > 0.5)):
+        dust_t = 0.1
+        var rear: Vector3 = global_transform.xform(Vector3(rand_range(-0.8, 0.8), 0.0, 1.6))
+        Juice.dust(get_tree().current_scene, rear, 3, 1.3)
 
     # som do motor
     if engine_snd != null:

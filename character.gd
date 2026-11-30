@@ -218,6 +218,48 @@ func locomote(moving: bool, sprinting: bool, on_floor: bool, vy: float, delta: f
             play("fall")
 
 
+# ---- movimento do corpo todo (inclinação, reação a tiro, amassar ao pousar) ----
+var lean_x := 0.0
+var lean_z := 0.0
+var flinch := 0.0
+var flinch_dir := 1.0
+var squash := 0.0
+var turn_roll := 0.0
+
+
+# local_vel: velocidade no espaço do personagem (frente = -z). turn_rate: rad/s de giro.
+func body_fx(delta: float, local_vel: Vector3, turn_rate: float, on_floor: bool, yaw_local: float = 0.0) -> void:
+    if current == "death":
+        rotation = Vector3(0.0, yaw_local, 0.0)
+        scale = Vector3.ONE
+        return
+    var k: float = min(delta * 9.0, 1.0)
+    var fwd: float = clamp(-local_vel.z / 11.0, -1.0, 1.0)
+    var side: float = clamp(local_vel.x / 11.0, -1.0, 1.0)
+    if not on_floor:
+        fwd *= 0.4
+        side *= 0.4
+    lean_x = lerp(lean_x, -fwd * 0.10, k)                   # inclina para a frente ao correr
+    lean_z = lerp(lean_z, -side * 0.12, k)                  # inclina para o lado ao andar de lado
+    turn_roll = lerp(turn_roll, clamp(-turn_rate * 0.02, -0.08, 0.08), min(delta * 6.0, 1.0))
+    flinch = max(flinch - delta * 4.5, 0.0)
+    squash = max(squash - delta * 5.0, 0.0)
+    var f: float = sin(flinch * PI) * flinch
+    var wob: float = sin(flinch * 22.0) * flinch * 0.03
+    rotation = Vector3(lean_x + f * 0.22, yaw_local, lean_z + turn_roll + wob * flinch_dir)
+    var sq: float = sin(squash * PI * 0.5) * squash
+    scale = Vector3(1.0 + sq * 0.07, 1.0 - sq * 0.12, 1.0 + sq * 0.07)
+
+
+func hit_react(side: float = 1.0) -> void:
+    flinch = 1.0
+    flinch_dir = side
+
+
+func land_squash(strength: float) -> void:
+    squash = clamp(strength, 0.0, 1.0)
+
+
 func play_once(action: String) -> void:
     if anim == null:
         return

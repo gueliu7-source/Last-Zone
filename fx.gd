@@ -28,3 +28,47 @@ static func tracer(scene: Node, a: Vector3, b: Vector3, color: Color = Color(1.0
         up = Vector3.RIGHT
     mi.look_at(b, up)
     scene.get_tree().create_timer(0.06).connect("timeout", mi, "queue_free")
+
+
+# Paraquedas simples (cúpula + 4 cordas) para os bots
+static func canopy(color: Color) -> Spatial:
+    var root := Spatial.new()
+    var dome := MeshInstance.new()
+    var sm := SphereMesh.new()
+    sm.radius = 2.4
+    sm.height = 4.8
+    sm.radial_segments = 8
+    sm.rings = 3
+    dome.mesh = sm
+    dome.scale = Vector3(1.0, 0.5, 1.0)
+    dome.translation = Vector3(0, 3.7, 0)
+    var cm := make_mat(color, true)
+    cm.params_cull_mode = SpatialMaterial.CULL_DISABLED
+    dome.material_override = cm
+    dome.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    root.add_child(dome)
+    var lmat = make_mat(Color(0.9, 0.9, 0.9), true)
+    var base := Vector3(0, 1.5, 0)
+    for k in range(4):
+        var a: float = TAU * float(k) / 4.0 + 0.78
+        var top := Vector3(cos(a) * 2.0, 3.6, sin(a) * 2.0)
+        var ln := MeshInstance.new()
+        var bx := CubeMesh.new()
+        bx.size = Vector3(0.03, 0.03, top.distance_to(base))
+        ln.mesh = bx
+        ln.material_override = lmat
+        ln.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+        ln.transform = Transform(Basis(), (top + base) * 0.5).looking_at(top, Vector3.UP)
+        root.add_child(ln)
+    return root
+
+
+# Paraquedas abrindo: sai pequeno e "estoura" com elasticidade
+static func pop(c: Spatial) -> void:
+    if c == null:
+        return
+    c.scale = Vector3(0.15, 0.04, 0.15)
+    var tw := Tween.new()
+    c.add_child(tw)
+    tw.interpolate_property(c, "scale", c.scale, Vector3.ONE, 0.9, Tween.TRANS_ELASTIC, Tween.EASE_OUT)
+    tw.start()

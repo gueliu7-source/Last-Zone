@@ -1,4 +1,5 @@
 extends KinematicBody
+const Juice = preload("res://juice.gd")
 # Inimigo com IA simples: vagueia, foge da zona e ataca o jogador.
 
 signal bot_died(killer)
@@ -58,6 +59,15 @@ var stuck_t := 0.0
 
 var wid := "rifle"
 var wdata := {}
+var armed := false           # todos começam sem arma e procuram uma no mapa
+var phase := "ground"        # plane (no avião) · fall · chute · ground
+var jump_t := 5.0
+var land_target := Vector3.ZERO
+var canopy = null
+var air_t := 0.0
+var skip_acc := 0.0
+var frame_n := 0
+var bad_items: Array = []
 var chr = null
 var visual
 var mat
@@ -127,21 +137,9 @@ func _ready() -> void:
         head.material_override = mat
         visual.add_child(head)
 
-    # arma sorteada: fuzil (comum), pistola ou escopeta
-    var roll: float = randf()
-    wid = "rifle" if roll < 0.45 else ("pistol" if roll < 0.75 else "shotgun")
+    wid = "rifle"
     wdata = Weapons.get_data(wid)
-    if chr != null:
-        chr.equip_weapon(wid, false)
-        chr.rig.connect("sound", self, "_on_rig_sound")
-    else:
-        var gun := MeshInstance.new()
-        var gm := CubeMesh.new()
-        gm.size = Vector3(0.1, 0.12, 0.7)
-        gun.mesh = gm
-        gun.translation = Vector3(0.4, 1.3, -0.5)
-        gun.material_override = FX.make_mat(Color(0.1, 0.1, 0.1))
-        visual.add_child(gun)
+    armed = false
 
     fire_cd = rand_range(0.5, 2.0)
 
@@ -176,7 +174,7 @@ func _candidates() -> Array:
     if target != null and target.alive and not target.in_air:
         out.append(target)
     for b in main.bots:
-        if b != self and is_instance_valid(b) and b.alive:
+        if b != self and is_instance_valid(b) and b.alive and b.phase == "ground":
             out.append(b)
     return out
 
@@ -202,6 +200,119 @@ func _find_health() -> Dictionary:
                 bd = d
                 best = p
     return best
+
+
+func _find_weapon() -> Dictionary:
+    var best: Dictionary = {}
+    var bd: float = 170.0
+    var pos: Vector3 = global_transform.origin
+    for p in main.pickups:
+        if p["kind"] == "weapon" and not bad_items.has(p):
+            var d: float = _flat(p["node"].translation - pos).length()
+            if d < bd:
+                bd = d
+                best = p
+    return best
+
+
+func equip(id: String) -> void:
+    wid = id
+    wdata = Weapons.get_data(id)
+    armed = true
+    if chr != null:
+        chr.equip_weapon(id, true)
+        if chr.rig != null and not chr.rig.is_connected("sound", self, "_on_rig_sound"):
+            chr.rig.connect("sound", self, "_on_rig_sound")
+
+
+# ---- avião e paraquedas ----
+func start_in_plane(t: float) -> void:
+    phase = "plane"
+    jump_t = t
+    visible = false
+    shape_node.set_deferred("disabled", true)
+    set_physics_process(true)
+
+
+func _jump_out() -> void:
+    var pl = main.plane
+    if pl == null or not is_instance_valid(pl):
+        pl = null
+    var p0: Vector3 = Vector3(0, 250, 0)
+    var dir: Vector3 = main.plane_dir
+    if pl != null:
+        p0 = pl.translation + Vector3(rand_range(-2.5, 2.5), -4.0, rand_range(-2.5, 2.5))
+    translation = p0
+    velocity = Vector3(dir.x, 0, dir.z) * main.PLANE_SPEED * 0.6
+    phase = "fall"
+    air_t = 0.0
+    visible = true
+    shape_node.set_deferred("disabled", false)
+    if chr != null:
+        chr.rotation_degrees = Vector3(-80, 0, 0)
+        chr.play("idle")
+    # destino: um ponto de saque perto de onde caiu
+    land_target = main.pick_landing(p0)
+
+
+func _air(delta: float) -> void:
+    if phase == "plane":
+        if main.flight_t >= jump_t:
+            _jump_out()
+        return
+    air_t += delta
+    var pos: Vector3 = global_transform.origin
+    var to: Vector3 = _flat(land_target - pos)
+    var dist: float = to.length()
+    var dir: Vector3 = to.normalized()
+    if phase == "fall":
+        velocity.y = max(velocity.y - 20.0 * delta, -42.0)
+        var hs: float = clamp(dist * 0.9, 0.0, 26.0)
+        velocity.x = lerp(velocity.x, dir.x * hs, min(2.0 * delta, 1.0))
+        velocity.z = lerp(velocity.z, dir.z * hs, min(2.0 * delta, 1.0))
+        var gy: float = 0.5
+        if main.chao != null:
+            gy = main.chao.GROUND_Y
+        if pos.y - gy < 55.0 and air_t > 0.8:
+            phase = "chute"
+            canopy = FX.canopy(Color.from_hsv(randf(), 0.75, 0.95))
+            add_child(canopy)
+            FX.pop(canopy)
+            if chr != null:
+                chr.rotation_degrees = Vector3.ZERO
+    else:
+        velocity.y = lerp(velocity.y, -7.0, min(3.0 * delta, 1.0))
+        var hs2: float = clamp(dist * 0.8, 0.0, 12.0)
+        velocity.x = lerp(velocity.x, dir.x * hs2, min(3.0 * delta, 1.0))
+        velocity.z = lerp(velocity.z, dir.z * hs2, min(3.0 * delta, 1.0))
+        var sw: float = sin(air_t * 1.5 + float(get_instance_id() % 7)) * 0.07
+        if chr != null:
+            chr.rotation = Vector3(0.0, 0.0, sw)
+        if canopy != null:
+            canopy.rotation = Vector3(0.0, 0.0, sw * 0.6)
+    # vira para onde vai
+    if dist > 1.0:
+        rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), min(3.0 * delta, 1.0))
+    velocity = move_and_slide(velocity, Vector3.UP)
+    if is_on_floor() and air_t > 0.5:
+        _land_now()
+
+
+func _land_now() -> void:
+    phase = "ground"
+    velocity = Vector3.ZERO
+    if canopy != null:
+        canopy.queue_free()
+        canopy = null
+    if chr != null:
+        chr.rotation = Vector3.ZERO
+        chr.lock = 0.0
+        chr.current = ""
+        chr.land_squash(0.8)
+    Juice.landing(get_tree().current_scene, global_transform.origin, 0.7)
+    think_t = 0.0
+    goal_t = 0.0
+    state = "roam"
 
 
 func _find_cover(from_enemy: Vector3) -> Vector3:
@@ -249,7 +360,7 @@ func _think() -> void:
     var pos: Vector3 = global_transform.origin
     var best = null
     var bd: float = SIGHT_RANGE
-    for c in _candidates():
+    for c in (_candidates() if armed else []):
         var d: float = _flat(c.global_transform.origin - pos).length()
         if d < bd and _los(c):
             best = c
@@ -298,6 +409,41 @@ func _think() -> void:
         return
 
     loot_block -= 0.3
+    if not armed:
+        if loot_item == null or not main.pickups.has(loot_item):
+            loot_item = _find_weapon()
+            if loot_item.empty():
+                loot_item = null
+            loot_t = 0.0
+        if loot_item != null:
+            state = "loot"
+            loot_t += 0.3
+            goal = loot_item["node"].translation
+            if loot_t > 30.0:
+                bad_items.append(loot_item)
+                loot_item = null
+                loot_t = 0.0
+                state = "roam"
+                return
+            if _flat(goal - pos).length() < 1.8:
+                var wi: String = str(loot_item["wid"])
+                if main.take_pickup(loot_item):
+                    equip(wi)
+                loot_item = null
+                loot_t = 0.0
+                state = "roam"
+            return
+        # nenhuma arma perto: vai para uma casa/construção procurar
+        state = "roam"
+        goal_t -= 0.3
+        if goal_t <= 0.0 or _flat(goal - pos).length() < 3.0 or goal == Vector3.ZERO:
+            if main.loot_spots.size() > 0:
+                goal = main.loot_spots[randi() % main.loot_spots.size()]
+                goal_t = rand_range(15.0, 25.0)
+            else:
+                _pick_goal()
+        return
+
     if health < MAX_HEALTH * 0.6 and loot_block <= 0.0:
         if loot_item == null or not main.pickups.has(loot_item):
             loot_item = _find_health()
@@ -386,6 +532,21 @@ func _physics_process(delta: float) -> void:
             main = null
             return
 
+    if phase != "ground":
+        _air(delta)
+        return
+
+    # bots longe do jogador rodam a física pela metade (mais leve)
+    var sk := 1.0
+    if chr != null and chr.lod == 2 and state != "fight":
+        skip_acc += delta
+        frame_n += 1
+        if frame_n % 2 != 0:
+            return
+        delta = skip_acc
+        skip_acc = 0.0
+        sk = 2.0
+
     if flash_t > 0.0:
         flash_t -= delta
         if flash_t <= 0.0:
@@ -398,6 +559,8 @@ func _physics_process(delta: float) -> void:
     think_t -= delta
     if think_t <= 0.0:
         think_t = 0.3
+        if chr != null and chr.lod == 2:
+            think_t = 0.7
         _think()
 
     var pos: Vector3 = global_transform.origin
@@ -461,10 +624,16 @@ func _physics_process(delta: float) -> void:
         var yaw: float = atan2(-face.x, -face.z)
         rotation.y = lerp_angle(rotation.y, yaw, 8.0 * delta)
 
+    velocity.x *= sk
+    velocity.z *= sk
     velocity = move_and_slide(velocity, Vector3.UP, true)
+    velocity.x /= sk
+    velocity.z /= sk
 
     if chr != null:
         chr.locomote(want.length() > 0.1, speed > MOVE_SPEED * 1.15, is_on_floor(), velocity.y, delta)
+        if chr.lod == 0:
+            chr.body_fx(delta, global_transform.basis.xform_inv(velocity), 0.0, is_on_floor())
 
 
 func fire(dist: float) -> void:
@@ -526,6 +695,10 @@ func take_damage(amount: float, by = null) -> void:
     if chr != null:
         chr.set_flash(0.8)
     flash_t = 0.08
+    if chr != null and chr.lod <= 1 and by != null:
+        chr.hit_react(1.0 if randf() < 0.5 else -1.0)
+    if by != null and main != null and chr != null and chr.lod <= 1:
+        Juice.hit_body(get_tree().current_scene, global_transform.origin + Vector3(0, 1.2, 0), Vector3(0, 0, 1))
     # Revida: vira para quem atirou e procura o atirador
     if by != null and by != self and by is Spatial and not enemy_visible:
         last_seen = by.global_transform.origin
@@ -537,6 +710,13 @@ func take_damage(amount: float, by = null) -> void:
 
 func die(by) -> void:
     alive = false
+    var was_air: bool = phase == "fall" or phase == "chute"
+    if canopy != null:
+        canopy.queue_free()
+        canopy = null
+    phase = "ground"
+    if was_air:
+        visible = false
     shape_node.set_deferred("disabled", true)
     if chr != null:
         chr.set_flash(0.0)
@@ -550,5 +730,7 @@ func die(by) -> void:
         visual.rotation.x = deg2rad(90.0)
         visual.translation.y = 0.35
     mat.albedo_color = base_color.darkened(0.5)
+    if main != null:
+        Juice.dust(get_tree().current_scene, global_transform.origin, 6, 1.1)
     emit_signal("bot_died", by)
     get_tree().create_timer(4.0).connect("timeout", self, "queue_free")
