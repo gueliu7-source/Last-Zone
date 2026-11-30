@@ -51,12 +51,15 @@ var pieces_h = null            # pieces.gd: peças do mapa (prédios etc.) que p
 var island_mat_ref = null
 var piece_nodes: Array = []
 const ChaoScript = preload("res://chao.gd")
+const GramaScript = preload("res://grama.gd")
+var grama = null          # mato com vento e pisoteio (grama.gd)
 var chao = null           # chão editável (chao.gd)
 var terrain_mat = null     # material do chão de grama (textura repetida); null = usa só a cor dos vértices
 var kills := 0
 var rank := 0
 var game_over := false
 
+var sun_light: DirectionalLight = null
 var quality := 0            # 0 = normal, 1 = leve (cai de 50 fps), 2 = muito leve (cai de 30 fps)
 var lod_radius := 62.0
 var fps_timer := -4.0
@@ -134,12 +137,21 @@ func _ready() -> void:
 
 func _setup_environment() -> void:
     env = Environment.new()
-    env.background_mode = Environment.BG_COLOR
-    env.background_color = Color(0.55, 0.75, 0.95)
-    env.ambient_light_color = Color(0.7, 0.72, 0.8)
-    env.ambient_light_energy = 0.8
+    var sky := ProceduralSky.new()
+    sky.sky_top_color = Color(0.16, 0.50, 0.90)
+    sky.sky_horizon_color = Color(0.72, 0.84, 0.95)
+    sky.ground_horizon_color = Color(0.72, 0.84, 0.95)
+    sky.ground_bottom_color = Color(0.55, 0.70, 0.85)
+    sky.sun_angle_min = 2.0
+    sky.sun_angle_max = 25.0
+    sky.sun_energy = 1.2
+    sky.texture_size = ProceduralSky.TEXTURE_SIZE_256
+    env.background_mode = Environment.BG_SKY
+    env.background_sky = sky
+    env.ambient_light_color = Color(0.62, 0.70, 0.85)
+    env.ambient_light_energy = 0.7
     env.fog_enabled = true
-    env.fog_color = Color(0.55, 0.75, 0.95)
+    env.fog_color = Color(0.72, 0.84, 0.95)
     env.fog_depth_begin = 85.0
     env.fog_depth_end = 160.0
     var we := WorldEnvironment.new()
@@ -148,8 +160,14 @@ func _setup_environment() -> void:
 
     var sun := DirectionalLight.new()
     sun.rotation_degrees = Vector3(-50, -30, 0)
-    sun.light_energy = 0.9
+    sun.light_energy = 1.05
+    sun.light_color = Color(1.0, 0.94, 0.82)
     sun.shadow_enabled = false
+    sun.directional_shadow_mode = DirectionalLight.SHADOW_ORTHOGONAL
+    sun.directional_shadow_max_distance = 55.0
+    sun.shadow_color = Color(0.30, 0.34, 0.48)
+    sun.shadow_bias = 0.08
+    sun_light = sun
     add_child(sun)
 
 
@@ -197,17 +215,25 @@ func _build_island() -> void:
     if root != null:
         add_child(root)
         # textura dos prédios: vem embutida no island.glb (atlas); o material do jogo usa ela × cor do vértice
-        var atlas_tex = _find_atlas(root)
+        var atlas_tex = _load_atlas_file()
+        if atlas_tex == null:
+            atlas_tex = _find_atlas(root)
+        print("[texturas] atlas: ", atlas_tex)
         if atlas_tex != null:
             island_mat.albedo_texture = atlas_tex
         # peças: material com textura de detalhe (folha, madeira, concreto, telha, tijolo...)
         var psh = load("res://pecas.shader")
         var dtex = _load_detail_tex()
-        if psh != null and dtex != null and atlas_tex != null:
+        print("[texturas] shader: ", psh, " detalhe: ", dtex)
+        if psh != null and atlas_tex != null:
             var pmat := ShaderMaterial.new()
             pmat.shader = psh
             pmat.set_shader_param("atlas", atlas_tex)
-            pmat.set_shader_param("detail", dtex)
+            if dtex != null:
+                pmat.set_shader_param("detail", dtex)
+                pmat.set_shader_param("strength", 1.0)
+            else:
+                pmat.set_shader_param("strength", 0.0)
             island_mat_ref = pmat
         _style_island(root, island_mat, grass_mat)
         if pieces_ok:
@@ -233,6 +259,8 @@ func _build_island() -> void:
         chao.build_roads(self)
         if not editing:
             chao.build_collision(self)
+            grama = GramaScript.new()
+            grama.build(self, chao, pieces_h.load_layout(), pieces_h.PData)
 
     # Colisores de prédios, árvores, caixas... (todos num corpo só)
     var sb := StaticBody.new()
@@ -301,6 +329,20 @@ func _make_terrain_mat():
     m.shader = sh
     m.set_shader_param("grass_tex", tex)
     return m
+
+
+func _load_atlas_file():
+    var res = load("res://texturas/atlas_pecas.png")
+    if res == null or not (res is Texture):
+        return null
+    var img: Image = res.get_data()
+    if img == null:
+        return null
+    if img.is_compressed():
+        img.decompress()
+    var t := ImageTexture.new()
+    t.create_from_image(img, Texture.FLAG_MIPMAPS | Texture.FLAG_FILTER)
+    return t
 
 
 func _load_detail_tex():
@@ -791,8 +833,13 @@ func set_quality(q: int) -> void:
         env.fog_depth_end = 60.0
         lod_radius = 36.0
     lod_t = 0.0
+    if sun_light != null:
+        sun_light.shadow_enabled = (q == 0)
     for g in get_tree().get_nodes_in_group("grass"):
         g.visible = (q == 0)
+    if grama != null:
+        grama.enabled = q < 2
+        grama.set_range(50.0 if q == 0 else 32.0)
 
 
 # ---------------------------------------------------------------- lógica
@@ -851,6 +898,11 @@ func _update_lod(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+    if grama != null and not editing and player != null and player.cam != null:
+        var acts := [player]
+        for b in bots:
+            acts.append(b)
+        grama.update(delta, player.cam.global_transform.origin, acts)
     if editing:
         return
     _update_lod(delta)

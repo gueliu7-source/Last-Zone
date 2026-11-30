@@ -10,10 +10,12 @@ uniform float strength = 1.0;
 
 varying vec3 lpos;
 varying vec3 lnrm;
+varying float wy;
 
 void vertex() {
     lpos = VERTEX;
     lnrm = NORMAL;
+    wy = (WORLD_MATRIX * vec4(VERTEX, 1.0)).y;
 }
 
 // 0 folha 1 madeira 2 concreto 3 reboco 4 telha 5 tijolo 6 chapa 7 cascalho 8 metal
@@ -81,6 +83,7 @@ void fragment() {
         else if (k > 6.5 && k < 7.5) st *= 0.6;      // cascalho
         col *= mix(vec3(1.0), d * 2.0, clamp(st, 0.0, 1.0));
     }
+    col *= mix(0.68, 1.0, smoothstep(0.5, 2.2, wy));   // escurece o pé das construções (oclusão falsa)
     ALBEDO = col;
     ROUGHNESS = 1.0;
     METALLIC = 0.0;

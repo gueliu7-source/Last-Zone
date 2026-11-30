@@ -45,7 +45,7 @@ func make_instance(id: String, pos: Vector3, yaw_deg: float, mat, colliders: boo
     var mi := MeshInstance.new()
     mi.mesh = tpl[id]
     mi.material_override = mat
-    mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_ON
     inst.add_child(mi)
     if colliders:
         var body := StaticBody.new()

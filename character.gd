@@ -73,7 +73,7 @@ func _measure(node: Node, acc: Array) -> void:
 
 func _style(node: Node, outline_width: float) -> void:
     if node is MeshInstance and node.mesh != null:
-        node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+        node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_ON
         for i in range(node.mesh.get_surface_count()):
             var orig = node.get_active_material(i)
             var cel := ShaderMaterial.new()

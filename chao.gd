@@ -301,13 +301,75 @@ func build(parent: Node) -> void:
 
 
 func rebuild_rect(r: Rect2) -> void:
-    var c0: int = int(max(0, floor(r.position.x / CHUNK) - 0))
-    var c1: int = int(min(ceil(float(w) / CHUNK) - 1, floor((r.position.x + r.size.x) / CHUNK)))
-    var d0: int = int(max(0, floor(r.position.y / CHUNK)))
-    var d1: int = int(min(ceil(float(h) / CHUNK) - 1, floor((r.position.y + r.size.y) / CHUNK)))
+    # os vizinhos também mudam (bordas e misturas dependem das células ao redor)
+    var x0: float = r.position.x - 1.0
+    var y0: float = r.position.y - 1.0
+    var x1: float = r.position.x + r.size.x + 1.0
+    var y1: float = r.position.y + r.size.y + 1.0
+    var c0: int = int(max(0, floor(x0 / CHUNK)))
+    var c1: int = int(min(ceil(float(w) / CHUNK) - 1, floor(x1 / CHUNK)))
+    var d0: int = int(max(0, floor(y0 / CHUNK)))
+    var d1: int = int(min(ceil(float(h) / CHUNK) - 1, floor(y1 / CHUNK)))
     for cj in range(d0, d1 + 1):
         for ci in range(c0, c1 + 1):
             rebuild_chunk(ci, cj)
+
+
+# fração de células com chão ao redor do canto (i, j)
+func _corner_s(i: int, j: int) -> float:
+    var n := 0
+    for d in [[-1, -1], [0, -1], [-1, 0], [0, 0]]:
+        if get_type(i + d[0], j + d[1]) != 0:
+            n += 1
+    return n / 4.0
+
+
+# textura vizinha mais comum (diferente da própria e do vazio); 0 = nenhuma
+func _partner(i: int, j: int) -> int:
+    var a: int = get_type(i, j)
+    var cnt := {}
+    for dj in range(-1, 2):
+        for di in range(-1, 2):
+            if di == 0 and dj == 0:
+                continue
+            var t: int = get_type(i + di, j + dj)
+            if t != 0 and t != a:
+                cnt[t] = int(cnt.get(t, 0)) + 1
+    var best := 0
+    var bc := 0
+    for t in cnt.keys():
+        if cnt[t] > bc or (cnt[t] == bc and t < best):
+            best = t
+            bc = cnt[t]
+    return best
+
+
+func _corner_u(i: int, j: int, t1: int, t2: int) -> float:
+    var c1 := 0
+    var c2 := 0
+    for d in [[-1, -1], [0, -1], [-1, 0], [0, 0]]:
+        var t: int = get_type(i + d[0], j + d[1])
+        if t == t1:
+            c1 += 1
+        elif t == t2:
+            c2 += 1
+    if c1 + c2 == 0:
+        return 0.0
+    return float(c2) / float(c1 + c2)
+
+
+func pair_material(t1: int, t2: int):
+    var key: int = t1 * 100 + t2
+    if mat_cache.has(key):
+        return mat_cache[key]
+    var m := ShaderMaterial.new()
+    m.shader = load("res://chao_blend.shader")
+    m.set_shader_param("tex1", type_texture(t1))
+    m.set_shader_param("tex2", type_texture(t2))
+    m.set_shader_param("tile1", 8.0 if t1 == 1 else 4.0)
+    m.set_shader_param("tile2", 8.0 if t2 == 1 else 4.0)
+    mat_cache[key] = m
+    return m
 
 
 func rebuild_chunk(ci: int, cj: int) -> void:
@@ -321,23 +383,36 @@ func rebuild_chunk(ci: int, cj: int) -> void:
     var j1: int = int(min(j0 + CHUNK, h))
     if i0 >= w or j0 >= h:
         return
-    var surf := {}      # tipo -> [verts, normals, uvs, idx]
+    var surf := {}      # chave: tipo (liso) ou 1000 + t1*100 + t2 (mistura) -> [verts, normais, uvs, índices, cores]
     var seen := {}
+    var special := {}
     var hw: float = half_w()
     var hh: float = half_h()
+    # células "especiais": têm textura vizinha (mistura) ou borda com vazio (recorte suave)
+    for j in range(j0, j1):
+        for i in range(i0, i1):
+            if cells[j * w + i] == 0:
+                continue
+            var sp: bool = _partner(i, j) != 0
+            if not sp:
+                if _corner_s(i, j) < 1.0 or _corner_s(i + 1, j) < 1.0 or _corner_s(i, j + 1) < 1.0 or _corner_s(i + 1, j + 1) < 1.0:
+                    sp = true
+            if sp:
+                special[j * w + i] = true
+    # células lisas: retângulos grandes
     for j in range(j0, j1):
         for i in range(i0, i1):
             var t: int = cells[j * w + i]
-            if t == 0 or seen.has(j * w + i):
+            if t == 0 or seen.has(j * w + i) or special.has(j * w + i):
                 continue
             var ie: int = i
-            while ie + 1 < i1 and cells[j * w + ie + 1] == t and not seen.has(j * w + ie + 1):
+            while ie + 1 < i1 and cells[j * w + ie + 1] == t and not seen.has(j * w + ie + 1) and not special.has(j * w + ie + 1):
                 ie += 1
             var je: int = j
             var go := true
             while go and je + 1 < j1:
                 for k in range(i, ie + 1):
-                    if cells[(je + 1) * w + k] != t or seen.has((je + 1) * w + k):
+                    if cells[(je + 1) * w + k] != t or seen.has((je + 1) * w + k) or special.has((je + 1) * w + k):
                         go = false
                         break
                 if go:
@@ -351,39 +426,33 @@ func rebuild_chunk(ci: int, cj: int) -> void:
             var z0: float = j * CELL - hh
             var z1: float = (je + 1) * CELL - hh
             _quad(s, Vector3(x0, GROUND_Y, z0), Vector3(x1, GROUND_Y, z0), Vector3(x1, GROUND_Y, z1), Vector3(x0, GROUND_Y, z1), Vector3.UP)
-    # laterais nas bordas (para o chão não parecer uma folha)
-    for j in range(j0, j1):
-        for i in range(i0, i1):
-            var t2: int = cells[j * w + i]
-            if t2 == 0:
-                continue
-            var s2 = _surf(surf, t2)
-            var x0b: float = i * CELL - hw
-            var x1b: float = (i + 1) * CELL - hw
-            var z0b: float = j * CELL - hh
-            var z1b: float = (j + 1) * CELL - hh
-            var yb: float = -0.4
-            if get_type(i, j - 1) == 0:
-                _quad(s2, Vector3(x0b, GROUND_Y, z0b), Vector3(x1b, GROUND_Y, z0b), Vector3(x1b, yb, z0b), Vector3(x0b, yb, z0b), Vector3(0, 0, -1))
-            if get_type(i, j + 1) == 0:
-                _quad(s2, Vector3(x0b, GROUND_Y, z1b), Vector3(x1b, GROUND_Y, z1b), Vector3(x1b, yb, z1b), Vector3(x0b, yb, z1b), Vector3(0, 0, 1))
-            if get_type(i - 1, j) == 0:
-                _quad(s2, Vector3(x0b, GROUND_Y, z0b), Vector3(x0b, GROUND_Y, z1b), Vector3(x0b, yb, z1b), Vector3(x0b, yb, z0b), Vector3(-1, 0, 0))
-            if get_type(i + 1, j) == 0:
-                _quad(s2, Vector3(x1b, GROUND_Y, z0b), Vector3(x1b, GROUND_Y, z1b), Vector3(x1b, yb, z1b), Vector3(x1b, yb, z0b), Vector3(1, 0, 0))
+    # células especiais: 2x2 sub-quadrados com recorte nas bordas e pesos de mistura
+    for idx in special.keys():
+        var i: int = idx % w
+        var j: int = idx / w
+        _emit_special(surf, i, j, hw, hh)
     if surf.empty():
         return
     var mesh := ArrayMesh.new()
     for t3 in surf.keys():
         var s3: Array = surf[t3]
+        if s3[0].empty():
+            continue
         var arr := []
         arr.resize(Mesh.ARRAY_MAX)
         arr[Mesh.ARRAY_VERTEX] = PoolVector3Array(s3[0])
         arr[Mesh.ARRAY_NORMAL] = PoolVector3Array(s3[1])
         arr[Mesh.ARRAY_TEX_UV] = PoolVector2Array(s3[2])
         arr[Mesh.ARRAY_INDEX] = PoolIntArray(s3[3])
+        if t3 >= 1000:
+            arr[Mesh.ARRAY_COLOR] = PoolColorArray(s3[4])
         mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-        mesh.surface_set_material(mesh.get_surface_count() - 1, type_material(t3))
+        if t3 >= 1000:
+            mesh.surface_set_material(mesh.get_surface_count() - 1, pair_material(int((t3 - 1000) / 100), (t3 - 1000) % 100))
+        else:
+            mesh.surface_set_material(mesh.get_surface_count() - 1, type_material(t3))
+    if mesh.get_surface_count() == 0:
+        return
     var mi := MeshInstance.new()
     mi.mesh = mesh
     mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
@@ -391,9 +460,93 @@ func rebuild_chunk(ci: int, cj: int) -> void:
     chunks[key] = mi
 
 
+func _emit_special(surf: Dictionary, i: int, j: int, hw: float, hh: float) -> void:
+    var a: int = get_type(i, j)
+    var b: int = _partner(i, j)
+    var sv := [_corner_s(i, j), _corner_s(i + 1, j), _corner_s(i + 1, j + 1), _corner_s(i, j + 1)]   # NO, NL, SL, SO
+    var uv := [0.0, 0.0, 0.0, 0.0]
+    var skey: int = a
+    var sp_top
+    if b != 0:
+        var t1: int = int(min(a, b))
+        var t2: int = int(max(a, b))
+        uv = [_corner_u(i, j, t1, t2), _corner_u(i + 1, j, t1, t2), _corner_u(i + 1, j + 1, t1, t2), _corner_u(i, j + 1, t1, t2)]
+        skey = 1000 + t1 * 100 + t2
+    sp_top = _surf(surf, skey)
+    var sp_side = _surf(surf, a)
+    var nb := [get_type(i, j - 1), get_type(i + 1, j), get_type(i, j + 1), get_type(i - 1, j)]    # vizinho de cada lado
+    var x0: float = i * CELL - hw
+    var z0: float = j * CELL - hh
+    for sb in range(2):
+        for sa in range(2):
+            var fx0: float = sa * 0.5
+            var fx1: float = fx0 + 0.5
+            var fz0: float = sb * 0.5
+            var fz1: float = fz0 + 0.5
+            var fxs := [fx0, fx1, fx1, fx0]
+            var fzs := [fz0, fz0, fz1, fz1]
+            var ps := []
+            var ss := []
+            var us := []
+            for k in range(4):
+                ps.append(Vector2(x0 + fxs[k] * CELL, z0 + fzs[k] * CELL))
+                ss.append(_bil(sv, fxs[k], fzs[k]))
+                us.append(_bil(uv, fxs[k], fzs[k]))
+            # lados desta sub-célula que estão na borda da célula: 0 norte, 1 leste, 2 sul, 3 oeste
+            var on_border := [sb == 0, sa == 1, sb == 1, sa == 0]
+            # recorte: fica a parte com "chão" >= 0.5
+            var poly := []      # [pos, u, lado da aresta seguinte (-1 = corte)]
+            for k in range(4):
+                var k2: int = (k + 1) % 4
+                var s_a: bool = ss[k] >= 0.5
+                var s_b: bool = ss[k2] >= 0.5
+                if s_a:
+                    poly.append([ps[k], us[k], k])
+                if s_a != s_b:
+                    var t: float = (0.5 - ss[k]) / (ss[k2] - ss[k])
+                    var pp: Vector2 = ps[k].linear_interpolate(ps[k2], t)
+                    var uu: float = lerp(us[k], us[k2], t)
+                    poly.append([pp, uu, -1 if s_a else k])
+            if poly.size() < 3:
+                continue
+            for m in range(1, poly.size() - 1):
+                var v0 = poly[0]
+                var v1 = poly[m]
+                var v2 = poly[m + 1]
+                var base: int = sp_top[0].size()
+                for v in [v0, v1, v2]:
+                    sp_top[0].append(Vector3(v[0].x, GROUND_Y, v[0].y))
+                    sp_top[1].append(Vector3.UP)
+                    sp_top[2].append(Vector2(v[0].x, v[0].y))
+                    sp_top[4].append(Color(v[1], 0, 0, 1))
+                sp_top[3].append_array([base, base + 1, base + 2])
+            # laterais nas arestas livres (contorno do chão)
+            for e in range(poly.size()):
+                var p0 = poly[e]
+                var p1 = poly[(e + 1) % poly.size()]
+                var free := false
+                if p0[2] == -1:
+                    free = true
+                elif on_border[p0[2]] and nb[p0[2]] == 0:
+                    free = true
+                if free:
+                    var yb := -0.4
+                    var q0 := Vector3(p0[0].x, GROUND_Y, p0[0].y)
+                    var q1 := Vector3(p1[0].x, GROUND_Y, p1[0].y)
+                    var dn: Vector2 = (p1[0] - p0[0])
+                    var nrm := Vector3(dn.y, 0, -dn.x).normalized()
+                    _quad(sp_side, q0, q1, Vector3(q1.x, yb, q1.z), Vector3(q0.x, yb, q0.z), nrm)
+
+
+func _bil(v: Array, fx: float, fz: float) -> float:
+    var top: float = lerp(v[0], v[1], fx)
+    var bot: float = lerp(v[3], v[2], fx)
+    return lerp(top, bot, fz)
+
+
 func _surf(d: Dictionary, t: int) -> Array:
     if not d.has(t):
-        d[t] = [[], [], [], []]
+        d[t] = [[], [], [], [], []]
     return d[t]
 
 
