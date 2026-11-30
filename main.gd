@@ -11,6 +11,7 @@ const Sfx = preload("res://sfx.gd")
 const BrainScript = preload("res://brain.gd")
 const VehicleScript = preload("res://vehicle.gd")
 const Items = preload("res://items.gd")
+const NavScript = preload("res://nav.gd")
 const HudUI = preload("res://hud_ui.gd")
 const MiniMap = preload("res://minimap.gd")
 const Weapons = preload("res://weapons.gd")
@@ -47,6 +48,8 @@ var pick_t := 0.0
 var toast_t := 0.0
 var lbl_toast = null
 var ui = null
+var nav = null
+var nav_budget := 4
 var minimap = null
 var last_region := ""
 var sfx_bank := {}
@@ -131,6 +134,14 @@ func _ready() -> void:
     player.connect("died", self, "_on_player_died")
     player.connect("landed", self, "_on_landed")
 
+    # grade de navegação dos bots (rotas A*) e sorteio das personalidades
+    nav = NavScript.new()
+    nav.build(chao, piece_nodes, pieces_h, chao.GROUND_Y if chao != null else 0.5)
+    var personas: Array = []
+    for i in range(BOT_COUNT):
+        personas.append(["fugao", "louco", "cauteloso", "estrategista"][i % 4])
+    personas.shuffle()
+
     for i in range(BOT_COUNT):
         var b = BotScript.new()
         b.translation = Vector3(0, 300, 0)
@@ -141,6 +152,7 @@ func _ready() -> void:
         b.connect("bot_died", self, "_on_bot_died")
         bots.append(b)
         # cada bot salta do avião num momento diferente (e longe de onde o jogador pula)
+        b.set_persona(personas[i % personas.size()])
         b.start_in_plane(0.8 + (float(i) + rng.randf()) / float(BOT_COUNT) * 12.0)
 
 
@@ -558,8 +570,8 @@ func _build_loot() -> void:
                 continue
             var hy: float = hit["position"].y
             if enter:
-                if hy < inst.translation.y - 1.0 or hy > inst.translation.y + 2.2:
-                    continue
+                if hy < gy - 0.5 or hy > gy + 1.0:
+                    continue        # só andar térreo (os bots não sobem escadas)
             elif hy > gy + 1.2:
                 continue
             var p3 := Vector3(wp.x, hy + 0.03, wp.z)
@@ -1103,8 +1115,10 @@ func _process(delta: float) -> void:
     _update_loops(delta)
     zone.mi.visible = (player.mode == "ground" or player.mode == "drive")   # no ar a parede da zona atrapalharia a vista
 
+    nav_budget = 4
     # A IA observa como o jogador se move durante os tiroteios
     if player.alive and player.mode == "ground":
+        brain.record(player, delta)
         var fighters: Array = []
         for b in bots:
             if is_instance_valid(b) and b.alive and b.enemy == player and b.enemy_visible:

@@ -57,6 +57,48 @@ var retreat_goal := Vector3.ZERO
 var retreat_t := 0.0
 var stuck_t := 0.0
 
+# --- personalidade (sorteada por bot) ---
+var persona := "normal"      # fugao · louco · cauteloso · estrategista
+var p_sight := 55.0
+var p_pref := 1.0
+var p_speed := 1.0
+var p_skill := 0.0
+var mode_t := 0.0            # tempo mínimo em cada decisão de combate (evita ficar trocando)
+var flee_from := Vector3.ZERO
+var flee_t := 0.0
+var flee_acc := 0.0
+var forced_fight_t := 0.0
+var danger_pos := Vector3.ZERO
+var danger_t := 0.0
+var last_hit_t := -99.0
+var scan_t := 0.0
+var scan_cd := 8.0
+var ambush_t := 0.0
+var plan := "gear"
+var plan_t := 0.0
+var hide_t := 0.0
+var peek_t := 1.0
+var hiding := false
+var recent_goals: Array = []
+var n_vis := 0
+
+# --- itens / munição ---
+var medkits := 0
+var heal_t := 0.0
+var ammo_store := {}         # id da arma -> [carregador, reserva]
+var mag := 0
+var reserve := 0
+var reload_t := 0.0
+
+# --- navegação ---
+var path: Array = []
+var path_i := 0
+var path_goal := Vector3.ZERO
+var path_t := 0.0
+var stuck_pos := Vector3.ZERO
+var stuck_acc := 0.0
+var stuck_n := 0
+
 var wid := "rifle"
 var wdata := {}
 var armed := false           # todos começam sem arma e procuram uma no mapa
@@ -68,6 +110,7 @@ var air_t := 0.0
 var skip_acc := 0.0
 var frame_n := 0
 var bad_items: Array = []
+var bad_clear_t := 60.0
 var chr = null
 var visual
 var mat
@@ -157,16 +200,38 @@ func _brain():
 func _skill() -> float:
     var b = _brain()
     if b == null:
-        return 0.4
-    return b.skill()
+        return clamp(0.4 + p_skill, 0.2, 0.95)
+    return clamp(b.skill() + p_skill, 0.2, 0.95)
 
 
 func hear(pos: Vector3) -> void:
-    if not alive or enemy_visible:
+    if not alive or enemy_visible or phase != "ground":
         return
-    if _flat(pos - global_transform.origin).length() < 75.0 and randf() < 0.6:
-        inv_pos = pos
-        inv_t = 8.0
+    var d: float = _flat(pos - global_transform.origin).length()
+    var radius: float = 130.0 if persona == "louco" else 75.0
+    if d > radius:
+        return
+    match persona:
+        "fugao":
+            danger_pos = pos
+            danger_t = 12.0              # marca a zona de perigo e evita
+        "louco":
+            if _has_ammo():
+                inv_pos = pos
+                inv_t = 10.0
+        "cauteloso":
+            if _has_ammo() and randf() < 0.7:
+                # vai para um ponto ao lado do tiroteio, para pegar alguém pelas costas
+                inv_pos = pos + Vector3(rand_range(-12, 12), 0, rand_range(-12, 12))
+                inv_t = 9.0
+        "estrategista":
+            if _has_ammo() and health > MAX_HEALTH * 0.6 and randf() < 0.5:
+                inv_pos = pos
+                inv_t = 8.0
+        _:
+            if _has_ammo() and randf() < 0.6:
+                inv_pos = pos
+                inv_t = 8.0
 
 
 func _candidates() -> Array:
@@ -189,40 +254,173 @@ func _los(c) -> bool:
     return veh != null and hit["collider"] == veh
 
 
-func _find_health() -> Dictionary:
+func set_persona(p: String) -> void:
+    persona = p
+    match p:
+        "fugao":
+            p_sight = 62.0
+            p_pref = 1.5
+            p_speed = 1.05
+            p_skill = 0.0
+        "louco":
+            p_sight = 50.0
+            p_pref = 0.3
+            p_speed = 1.12
+            p_skill = -0.05
+        "cauteloso":
+            p_sight = 52.0
+            p_pref = 0.9
+            p_speed = 0.85
+            p_skill = 0.05
+        "estrategista":
+            p_sight = 75.0
+            p_pref = 1.0
+            p_speed = 1.0
+            p_skill = 0.1
+
+
+func _rank(id: String) -> float:
+    var r: float = {"rifle": 3.0, "shotgun": 2.0, "pistol": 1.0}.get(id, 1.0)
+    if persona == "louco" and id == "shotgun":
+        r = 3.4
+    if persona == "fugao" and id == "pistol":
+        r = 1.6
+    return r
+
+
+func _has_ammo() -> bool:
+    return armed and (mag + reserve) > 0
+
+
+func _reserve_of(id: String) -> int:
+    if id == wid and armed:
+        return reserve + mag
+    if ammo_store.has(id):
+        return int(ammo_store[id][0]) + int(ammo_store[id][1])
+    return 0
+
+
+func _item_value(p: Dictionary) -> float:
+    var k: String = str(p["kind"])
+    var iw: String = str(p["wid"])
+    if k == "weapon":
+        if not _has_ammo():
+            return 100.0
+        var gain: float = _rank(iw) - _rank(wid)
+        if gain > 0.0:
+            return 38.0 * gain
+        return 7.0
+    if k == "health":
+        if medkits >= 3:
+            return 0.0
+        var need: float = 1.0 - health / MAX_HEALTH
+        var v: float = 22.0 + 75.0 * need
+        if persona == "estrategista":
+            v += 12.0
+        return v
+    if k == "ammo":
+        if not ammo_store.has(iw) and iw != wid:
+            return 4.0
+        var wd: Dictionary = Weapons.get_data(iw)
+        var have: int = _reserve_of(iw)
+        var mg: int = int(wd["mag"])
+        if have < mg:
+            return 95.0 if iw == wid else 55.0
+        if have < mg * 3:
+            return 42.0 if iw == wid else 22.0
+        return 8.0
+    return 0.0
+
+
+func _best_item(radius: float) -> Dictionary:
     var best: Dictionary = {}
-    var bd: float = 60.0
+    var bs: float = 0.0
     var pos: Vector3 = global_transform.origin
     for p in main.pickups:
-        if p["kind"] == "health":
-            var d: float = _flat(p["node"].translation - pos).length()
-            if d < bd:
-                bd = d
-                best = p
+        if bad_items.has(p):
+            continue
+        var d: float = _flat(p["node"].translation - pos).length()
+        if d > radius:
+            continue
+        var v: float = _item_value(p)
+        if v <= 0.0:
+            continue
+        var sc: float = v / (d + 10.0)
+        if sc > bs:
+            bs = sc
+            best = p
+    var thr: float = 0.3
+    if persona == "louco":
+        thr = 0.55
+    elif persona == "estrategista":
+        thr = 0.22
+    if bs < thr:
+        return {}
     return best
 
 
-func _find_weapon() -> Dictionary:
-    var best: Dictionary = {}
-    var bd: float = 170.0
-    var pos: Vector3 = global_transform.origin
-    for p in main.pickups:
-        if p["kind"] == "weapon" and not bad_items.has(p):
-            var d: float = _flat(p["node"].translation - pos).length()
-            if d < bd:
-                bd = d
-                best = p
-    return best
+func _sync_store() -> void:
+    if armed or ammo_store.has(wid):
+        ammo_store[wid] = [mag, reserve]
 
 
 func equip(id: String) -> void:
+    _sync_store()
     wid = id
     wdata = Weapons.get_data(id)
-    armed = true
+    if not ammo_store.has(id):
+        ammo_store[id] = [int(wdata["mag"]), int(wdata["reserve"]) / 3]
+    mag = int(ammo_store[id][0])
+    reserve = int(ammo_store[id][1])
+    reload_t = 0.0
+    armed = (mag + reserve) > 0
     if chr != null:
         chr.equip_weapon(id, true)
         if chr.rig != null and not chr.rig.is_connected("sound", self, "_on_rig_sound"):
             chr.rig.connect("sound", self, "_on_rig_sound")
+
+
+# Pegou um item do chão
+func _collect(p: Dictionary) -> void:
+    if not main.take_pickup(p):
+        return
+    var iw: String = str(p["wid"])
+    match str(p["kind"]):
+        "weapon":
+            if not ammo_store.has(iw):
+                var d: Dictionary = Weapons.get_data(iw)
+                ammo_store[iw] = [int(d["mag"]), int(d["reserve"]) / 3]
+                if iw == wid:
+                    mag = int(ammo_store[iw][0])
+                    reserve = int(ammo_store[iw][1])
+            else:
+                ammo_store[iw][1] = int(ammo_store[iw][1]) + int(Weapons.get_data(iw)["mag"])
+            if not _has_ammo() or _rank(iw) > _rank(wid):
+                equip(iw)
+        "health":
+            medkits = int(min(medkits + 1, 3))
+        "ammo":
+            var n: int = int(main.Items.AMMO_AMOUNT[iw])
+            if iw == wid and armed:
+                reserve += n
+            else:
+                if not ammo_store.has(iw):
+                    ammo_store[iw] = [0, 0]
+                ammo_store[iw][1] = int(ammo_store[iw][1]) + n
+                if iw == wid and not armed:
+                    equip(iw)
+    loot_item = null
+    loot_t = 0.0
+    stuck_n = 0
+
+
+func _out_of_ammo() -> void:
+    _sync_store()
+    for id in ammo_store.keys():
+        if id != wid and (int(ammo_store[id][0]) + int(ammo_store[id][1])) > 0:
+            equip(str(id))
+            return
+    armed = false
 
 
 # ---- avião e paraquedas ----
@@ -299,6 +497,10 @@ func _air(delta: float) -> void:
 
 
 func _land_now() -> void:
+    var gy0: float = main.chao.GROUND_Y if main.chao != null else 0.5
+    if global_transform.origin.y > gy0 + 2.5:
+        # caiu em cima de um telhado: aparece no chão, no ponto que queria
+        translation = Vector3(land_target.x, land_target.y + 0.6, land_target.z)
     phase = "ground"
     velocity = Vector3.ZERO
     if canopy != null:
@@ -355,16 +557,184 @@ func _pick_goal() -> void:
     goal_t = rand_range(12.0, 25.0)
 
 
-# Decide o que fazer (roda ~4x por segundo, para ser leve)
+# ---------- movimento por rotas ----------
+func _steer(goal_pos: Vector3, delta: float) -> Vector3:
+    var pos: Vector3 = global_transform.origin
+    var to: Vector3 = _flat(goal_pos - pos)
+    var d: float = to.length()
+    if d < 1.3:
+        return Vector3.ZERO
+    if pos.y > 3.5:
+        return to.normalized()      # em cima de telhado/andar alto: vai direto (cai pela borda)
+    path_t -= delta
+    var need: bool = path.empty() or _flat(path_goal - goal_pos).length() > 5.0
+    if need and path_t <= 0.0 and d > 6.0 and main.nav != null and main.nav_budget > 0:
+        main.nav_budget -= 1
+        path = main.nav.find_path(pos, goal_pos)
+        path_i = 0
+        path_goal = goal_pos
+        path_t = 1.2
+    if not path.empty():
+        while path_i < path.size() and _flat(path[path_i] - pos).length() < 1.4:
+            path_i += 1
+        if path_i >= path.size():
+            path.clear()
+        else:
+            return _flat(path[path_i] - pos).normalized()
+    return to.normalized()
+
+
+func _remember_goal(g: Vector3) -> void:
+    recent_goals.append(g)
+    if recent_goals.size() > 4:
+        recent_goals.pop_front()
+
+
+# Próximo ponto de saque ainda não visitado (longe dos últimos destinos)
+func _next_loot_spot() -> Vector3:
+    var pos: Vector3 = global_transform.origin
+    var best := Vector3.ZERO
+    var bs := -1.0
+    if main.loot_spots.empty():
+        return Vector3.ZERO
+    for i in range(6):
+        var s: Vector3 = main.loot_spots[randi() % main.loot_spots.size()]
+        var dmin: float = 1e9
+        for g in recent_goals:
+            dmin = min(dmin, _flat(s - g).length())
+        if recent_goals.empty():
+            dmin = 50.0
+        var dd: float = _flat(s - pos).length()
+        var sc: float = min(dmin, 60.0) - dd * 0.15
+        if dd < 12.0:
+            sc -= 50.0
+        if danger_t > 0.0 and persona == "fugao" and _flat(s - danger_pos).length() < 45.0:
+            sc -= 60.0
+        if sc > bs:
+            bs = sc
+            best = s
+    return best
+
+
+func _nearest_cover(from_pos: Vector3, maxd: float) -> Vector3:
+    var best := Vector3.ZERO
+    var bd: float = maxd
+    for c in main.cover_points:
+        var cp := Vector3(c[0], 0, c[1])
+        var d: float = _flat(cp - from_pos).length()
+        if d < bd:
+            bd = d
+            best = cp
+    return best
+
+
+func _cover_vs(enemy_pos: Vector3, maxd: float) -> Vector3:
+    return _find_cover(enemy_pos) if _flat(_find_cover(enemy_pos) - global_transform.origin).length() < maxd else Vector3.ZERO
+
+
+# Destino quando não há nada melhor a fazer: depende da personalidade
+func _roam_goal() -> void:
+    var pos: Vector3 = global_transform.origin
+    var g := Vector3.ZERO
+    match persona:
+        "louco":
+            var bd := 130.0
+            for c in _candidates():
+                var d: float = _flat(c.global_transform.origin - pos).length()
+                if d < bd:
+                    bd = d
+                    g = c.global_transform.origin
+            if g == Vector3.ZERO:
+                _pick_goal()
+                return
+        "cauteloso":
+            var cv: Vector3 = _nearest_cover(pos + Vector3(rand_range(-50, 50), 0, rand_range(-50, 50)), 40.0)
+            if cv != Vector3.ZERO and randf() < 0.6:
+                g = cv
+                ambush_t = rand_range(8.0, 14.0)     # ao chegar, fica de tocaia
+            else:
+                _pick_goal()
+                return
+        "fugao":
+            var best := Vector3.ZERO
+            var bs := -1.0
+            for i in range(6):
+                _pick_goal()
+                var cand: Vector3 = goal
+                var sc: float = 0.0
+                sc += min(_flat(cand - main.player.translation).length(), 120.0)
+                if danger_t > 0.0:
+                    sc += min(_flat(cand - danger_pos).length(), 120.0)
+                if sc > bs:
+                    bs = sc
+                    best = cand
+            g = best
+        "estrategista":
+            _strategize()
+            return
+        _:
+            _pick_goal()
+            return
+    goal = g
+    goal_t = rand_range(12.0, 22.0)
+    _remember_goal(g)
+
+
+# O estrategista avalia a situação e escolhe um plano
+func _strategize() -> void:
+    var pos: Vector3 = global_transform.origin
+    var alive_n: int = main._alive_bots() + 1
+    var hpf: float = health / MAX_HEALTH
+    var geared: bool = _has_ammo() and hpf > 0.5
+    var z = zone
+    if not geared:
+        plan = "gear"
+        var s: Vector3 = _next_loot_spot()
+        if s != Vector3.ZERO:
+            goal = s
+            _remember_goal(s)
+    elif z != null and z.active and _flat(z.center - pos).length() > z.radius * 0.5:
+        plan = "zone"
+        var cv: Vector3 = _nearest_cover(z.center + Vector3(rand_range(-12, 12), 0, rand_range(-12, 12)), z.radius * 0.5)
+        goal = cv if cv != Vector3.ZERO else z.center
+    elif alive_n <= 7:
+        plan = "camp"
+        var cv2: Vector3 = _nearest_cover(z.center if z != null else pos, 50.0)
+        goal = cv2 if cv2 != Vector3.ZERO else pos
+        ambush_t = 12.0
+    else:
+        plan = "hunt"
+        var hs: Vector3 = main.brain.hot_spot(main.rng)
+        if hs != Vector3.ZERO:
+            goal = hs
+        else:
+            _pick_goal()
+            return
+    scan_cd = 0.0
+    goal_t = rand_range(10.0, 18.0)
+
+
+# Decide o que fazer (roda ~3x por segundo, para ser leve)
 func _think() -> void:
     var pos: Vector3 = global_transform.origin
     var best = null
-    var bd: float = SIGHT_RANGE
-    for c in (_candidates() if armed else []):
+    var bd: float = p_sight
+    n_vis = 0
+    for c in _candidates():
         var d: float = _flat(c.global_transform.origin - pos).length()
-        if d < bd and _los(c):
-            best = c
-            bd = d
+        if d < p_sight and _los(c):
+            n_vis += 1
+            if d < bd:
+                best = c
+                bd = d
+    danger_t = max(danger_t - 0.3, 0.0)
+    bad_clear_t -= 0.3
+    if bad_clear_t <= 0.0:
+        bad_clear_t = 60.0
+        bad_items.clear()
+    mode_t -= 0.3
+    forced_fight_t -= 0.3
+    ambush_t = max(ambush_t, 0.0)
     if best != null:
         if best != enemy:
             react_t = 0.25 + (1.0 - _skill()) * 0.5
@@ -373,30 +743,33 @@ func _think() -> void:
         enemy_visible = true
         last_seen = best.global_transform.origin
         lose_t = 6.0
-        state = "fight"
+        danger_pos = last_seen
+        danger_t = 12.0
     else:
         enemy_visible = false
-        if state == "fight":
-            state = "chase"
+        if state in ["fight", "flee", "flank", "evade", "retreat"]:
+            _lost_sight()
 
     var outside: bool = zone != null and zone.active and zone.is_outside(pos)
-    if outside:
+    if outside and state != "fight":
         state = "zone"
         goal = zone.center
         return
-    if state == "zone":
+    if state == "zone" and not outside:
         state = "roam"
         goal_t = 0.0
 
-    if state == "fight":
-        # Vida baixa: recua para uma cobertura (e depois procura cura)
-        if health < MAX_HEALTH * 0.4:
-            retreat_t -= 0.3
-            if retreat_t <= 0.0:
-                retreat_goal = _find_cover(last_seen)
-                retreat_t = 3.0
-        else:
-            retreat_goal = Vector3.ZERO
+    if enemy_visible and not _has_ammo():
+        # sem arma: só se preocupa com inimigo armado e perto; senão segue pegando itens
+        var ea = enemy.get("armed")
+        var armed_threat: bool = ea == null or bool(ea)
+        if not (armed_threat and bd < 28.0):
+            enemy_visible = false
+            if state in ["fight", "flee", "flank", "evade", "retreat", "chase"]:
+                state = "roam"
+                goal_t = 0.0
+    if enemy_visible:
+        _combat_decide(bd)
         return
 
     retreat_goal = Vector3.ZERO
@@ -407,68 +780,61 @@ func _think() -> void:
             state = "roam"
             goal_t = 0.0
         return
-
-    loot_block -= 0.3
-    if not armed:
-        if loot_item == null or not main.pickups.has(loot_item):
-            loot_item = _find_weapon()
-            if loot_item.empty():
-                loot_item = null
-            loot_t = 0.0
-        if loot_item != null:
-            state = "loot"
-            loot_t += 0.3
-            goal = loot_item["node"].translation
-            if loot_t > 30.0:
-                bad_items.append(loot_item)
-                loot_item = null
-                loot_t = 0.0
-                state = "roam"
-                return
-            if _flat(goal - pos).length() < 1.8:
-                var wi: String = str(loot_item["wid"])
-                if main.take_pickup(loot_item):
-                    equip(wi)
-                loot_item = null
-                loot_t = 0.0
-                state = "roam"
+    if state in ["flee", "retreat", "evade"]:
+        flee_t -= 0.3
+        if flee_t <= 0.0:
+            state = "roam"
+            goal_t = 0.0
+        else:
             return
-        # nenhuma arma perto: vai para uma casa/construção procurar
-        state = "roam"
-        goal_t -= 0.3
-        if goal_t <= 0.0 or _flat(goal - pos).length() < 3.0 or goal == Vector3.ZERO:
-            if main.loot_spots.size() > 0:
-                goal = main.loot_spots[randi() % main.loot_spots.size()]
-                goal_t = rand_range(15.0, 25.0)
-            else:
-                _pick_goal()
+    if state == "flank":
+        lose_t -= 0.3
+        if lose_t <= 0.0:
+            state = "roam"
+            goal_t = 0.0
         return
 
-    if health < MAX_HEALTH * 0.6 and loot_block <= 0.0:
-        if loot_item == null or not main.pickups.has(loot_item):
-            loot_item = _find_health()
-            if loot_item.empty():
-                loot_item = null
-        if loot_item != null:
-            state = "loot"
-            loot_t += 0.3
-            if loot_t > 20.0:
-                # não consegue chegar nesse item: desiste por um tempo
-                loot_item = null
-                loot_t = 0.0
-                loot_block = 40.0
-                state = "roam"
-                return
-            goal = loot_item["node"].translation
-            if _flat(goal - pos).length() < 1.8:
-                if main.take_pickup(loot_item):
-                    health = min(health + 40.0, MAX_HEALTH)
-                loot_item = null
-                loot_t = 0.0
-                state = "roam"
-            return
+    # ----- fora de combate: curar, pegar itens e seguir o plano -----
+    if heal_t <= 0.0 and medkits > 0 and health < MAX_HEALTH * 0.6:
+        heal_t = 1.4
+        state = "heal"
+        return
+    if heal_t > 0.0:
+        return
 
-    if inv_t > 0.0:
+    var radius: float = 70.0
+    if not _has_ammo():
+        radius = 170.0
+    elif persona == "estrategista":
+        radius = 95.0
+    if loot_item == null or not main.pickups.has(loot_item):
+        loot_item = null
+        var bi: Dictionary = _best_item(radius)
+        if not bi.empty():
+            loot_item = bi
+            loot_t = 0.0
+    if loot_item != null:
+        state = "loot"
+        loot_t += 0.3
+        goal = loot_item["node"].translation
+        var dflat: float = _flat(goal - pos).length()
+        if loot_t > 45.0 or stuck_n >= 3:
+            bad_items.append(loot_item)
+            loot_item = null
+            loot_t = 0.0
+            stuck_n = 0
+            state = "roam"
+            return
+        if dflat < 2.0 and abs(goal.y - pos.y) < 2.5:
+            _collect(loot_item)
+            state = "roam"
+            goal_t = 0.0
+        return
+    if state == "loot":
+        state = "roam"
+        goal_t = 0.0
+
+    if inv_t > 0.0 and _has_ammo():
         inv_t -= 0.3
         state = "investigate"
         goal = inv_pos
@@ -476,10 +842,158 @@ func _think() -> void:
             inv_t = 0.0
         return
 
+    # tocaia (cauteloso / estrategista acampando): parado, olhando ao redor
+    if ambush_t > 0.0 and _flat(goal - pos).length() < 4.0:
+        state = "ambush"
+        ambush_t -= 0.3
+        scan_t = 1.0
+        return
+
     state = "roam"
     goal_t -= 0.3
+    if persona == "estrategista":
+        plan_t -= 0.3
+        if plan_t <= 0.0:
+            plan_t = 2.5
+            if goal_t <= 0.0 or _flat(goal - pos).length() < 4.0 or plan == "gear":
+                _strategize()
     if goal_t <= 0.0 or _flat(goal - pos).length() < 3.0 or goal == Vector3.ZERO:
-        _pick_goal()
+        if not _has_ammo():
+            var s: Vector3 = _next_loot_spot()
+            if s != Vector3.ZERO:
+                goal = s
+                goal_t = rand_range(15.0, 25.0)
+                _remember_goal(s)
+            else:
+                _pick_goal()
+        else:
+            _roam_goal()
+        # estrategista para e observa o mapa de tempos em tempos
+        if persona == "estrategista" and randf() < 0.5:
+            scan_t = 3.0
+
+
+func _lost_sight() -> void:
+    match persona:
+        "fugao":
+            state = "roam"
+            goal_t = 0.0
+        "cauteloso":
+            state = "ambush"
+            ambush_t = rand_range(6.0, 10.0)
+            goal = global_transform.origin
+        "louco":
+            state = "chase"
+        _:
+            state = "chase" if _has_ammo() else "roam"
+
+
+# Escolhe a tática de combate conforme a personalidade
+func _combat_decide(dist: float) -> void:
+    var pos: Vector3 = global_transform.origin
+    var hpf: float = health / MAX_HEALTH
+    var d: float = dist
+    # sem arma/munição: foge (ou segue para um item que está bem perto)
+    if not _has_ammo():
+        if loot_item != null and main.pickups.has(loot_item) and _flat(loot_item["node"].translation - pos).length() < 12.0:
+            state = "loot"
+            goal = loot_item["node"].translation
+            if _flat(goal - pos).length() < 2.0:
+                _collect(loot_item)
+            return
+        _start_flee(enemy.global_transform.origin, 3.0)
+        return
+    # vida baixa: recua para cobertura (louco só no limite)
+    var low: float = 0.15 if persona == "louco" else 0.4
+    if hpf < low:
+        retreat_t -= 0.3
+        if retreat_t <= 0.0:
+            retreat_goal = _find_cover(last_seen)
+            retreat_t = 3.0
+        if medkits > 0 and not enemy_visible:
+            heal_t = 1.4
+    else:
+        retreat_goal = Vector3.ZERO
+    if mode_t > 0.0 and state in ["fight", "flee", "evade", "flank", "retreat"]:
+        return
+    var efwd: Vector3 = -enemy.global_transform.basis.z
+    efwd.y = 0.0
+    efwd = efwd.normalized()
+    var to_me: Vector3 = _flat(pos - enemy.global_transform.origin).normalized()
+    var facing: float = efwd.dot(to_me)         # >0.5: o inimigo está olhando para mim
+    match persona:
+        "fugao":
+            var forced: bool = d < 13.0 or stuck_t > 0.0 or forced_fight_t > 0.0 or (hpf < 0.35 and d < 20.0)
+            var ea = enemy.get("armed")
+            if ea != null and not ea:
+                forced = true
+            if forced:
+                state = "fight"
+                if forced_fight_t <= 0.0 and d < 13.0:
+                    forced_fight_t = 6.0
+            else:
+                flee_acc += 0.3
+                if flee_acc > 12.0:
+                    forced_fight_t = 6.0
+                    flee_acc = 0.0
+                _start_flee(enemy.global_transform.origin, 2.5)
+            mode_t = 1.0
+        "louco":
+            state = "fight"
+        "cauteloso":
+            var hit_recent: bool = OS.get_ticks_msec() * 0.001 - last_hit_t < 3.0
+            if hit_recent or d < 10.0:
+                state = "fight"
+            elif facing > 0.45:
+                # ele me vê/está virado para mim: some de vista e dá a volta
+                state = "evade"
+                var side: Vector3 = efwd.cross(Vector3.UP) * (1.0 if randf() < 0.5 else -1.0)
+                goal = pos + (side * 14.0 - efwd * 6.0)
+                var cv: Vector3 = _cover_vs(enemy.global_transform.origin, 20.0)
+                if cv != Vector3.ZERO:
+                    goal = cv
+                flee_t = 2.5
+            elif d > 13.0:
+                # de costas: chega por trás
+                state = "flank"
+                goal = enemy.global_transform.origin - efwd * 8.0
+                lose_t = 5.0
+            else:
+                state = "fight"
+                react_t = 0.1
+            mode_t = 1.2
+        "estrategista":
+            var strength: float = hpf * (_rank(wid) / 3.0) * (1.0 if (reserve + mag) > 20 else 0.6)
+            var ea2 = enemy.get("armed")
+            var weak_enemy: bool = ea2 != null and not ea2
+            if n_vis >= 2 and not weak_enemy:
+                state = "retreat"
+                var cv2: Vector3 = _cover_vs(enemy.global_transform.origin, 30.0)
+                goal = cv2 if cv2 != Vector3.ZERO else pos + to_me * 25.0
+                flee_t = 3.0
+            elif strength < 0.3 and not weak_enemy:
+                state = "retreat"
+                var cv3: Vector3 = _cover_vs(enemy.global_transform.origin, 30.0)
+                goal = cv3 if cv3 != Vector3.ZERO else pos + to_me * 25.0
+                flee_t = 3.0
+            else:
+                state = "fight"
+            mode_t = 1.0
+        _:
+            state = "fight"
+
+
+func _start_flee(from_pos: Vector3, t: float) -> void:
+    var pos: Vector3 = global_transform.origin
+    state = "flee"
+    flee_from = from_pos
+    flee_t = t
+    var away: Vector3 = _flat(pos - from_pos).normalized()
+    var cv: Vector3 = _cover_vs(from_pos, 26.0)
+    var g: Vector3 = pos + away * 30.0
+    if main.nav != null:
+        g = main.nav.random_free_near(pos + away * 28.0, 0.0, 10.0, main.rng)
+    goal = cv if cv != Vector3.ZERO else g
 
 
 func _blocked(space, origin: Vector3, dir: Vector3) -> bool:
@@ -566,13 +1080,31 @@ func _physics_process(delta: float) -> void:
     var pos: Vector3 = global_transform.origin
     var want := Vector3.ZERO
     var face := Vector3.ZERO
-    var speed: float = MOVE_SPEED
+    var speed: float = MOVE_SPEED * p_speed
+    var now_s: float = OS.get_ticks_msec() * 0.001
 
-    if state == "fight" and enemy != null and is_instance_valid(enemy) and enemy.alive:
+    if heal_t > 0.0:
+        # usando kit médico: parado
+        if state == "fight" or enemy_visible:
+            heal_t = 0.0
+        else:
+            heal_t -= delta
+            if heal_t <= 0.0 and medkits > 0:
+                medkits -= 1
+                health = min(health + 50.0, MAX_HEALTH)
+                Juice.dust(get_tree().current_scene, pos + Vector3(0, 0.9, 0), 5, 0.5, Color(0.3, 1.0, 0.4, 0.7))
+                state = "roam"
+    elif scan_t > 0.0 and not enemy_visible:
+        # olhando ao redor (estrategista/tocaia)
+        scan_t -= delta
+        rotation.y += delta * 2.0 * (1.0 if int(get_instance_id()) % 2 == 0 else -1.0)
+    elif state == "fight" and enemy != null and is_instance_valid(enemy) and enemy.alive:
         var to_e: Vector3 = _flat(enemy.global_transform.origin - pos)
         var d: float = to_e.length()
         var f: Vector3 = to_e.normalized()
         face = f
+        reload_t = max(reload_t - delta, 0.0)
+        var can_fire := true
         if retreat_goal != Vector3.ZERO:
             want = _flat(retreat_goal - pos)
             if want.length() < 1.5:
@@ -584,39 +1116,96 @@ func _physics_process(delta: float) -> void:
             if strafe_t <= 0.0:
                 strafe = -strafe
                 strafe_t = rand_range(0.7, 2.0)
+                if persona == "louco":
+                    strafe_t = rand_range(0.35, 1.0)
             var pref: float = 15.0
             var b = _brain()
             if b != null:
                 pref = b.pref_distance()
-            pref *= float(wdata.get("bot_pref", 1.0))
+            pref *= float(wdata.get("bot_pref", 1.0)) * p_pref
             var adv: float = 0.0
             if d > pref + 5.0:
                 adv = 1.0
             elif d < pref - 5.0:
                 adv = -1.0
+            if persona == "louco":
+                adv = 1.0 if d > 4.0 else 0.0
+                speed = MOVE_SPEED * 1.2
             want = (f.cross(Vector3.UP) * strafe * 0.9 + f * adv).normalized()
-            speed = MOVE_SPEED * 0.9
+            if persona != "louco":
+                speed = MOVE_SPEED * 0.9
+            # estrategista: aparece, atira e some atrás da cobertura
+            if persona == "estrategista":
+                var cv: Vector3 = _cover_vs(enemy.global_transform.origin, 15.0)
+                if cv != Vector3.ZERO:
+                    if hiding:
+                        hide_t -= delta
+                        can_fire = false
+                        want = _flat(cv - pos)
+                        want = want.normalized() if want.length() > 1.0 else Vector3.ZERO
+                        if hide_t <= 0.0:
+                            hiding = false
+                            peek_t = rand_range(1.4, 2.4)
+                    else:
+                        peek_t -= delta
+                        if peek_t <= 0.0:
+                            hiding = true
+                            hide_t = rand_range(0.8, 1.4)
+            # cauteloso: golpe rápido e preciso, depois sai de perto
+            if persona == "cauteloso" and d < 9.0:
+                want = (f.cross(Vector3.UP) * strafe * 0.8 + f * -0.3).normalized()
         # atirar
         react_t -= delta
         fire_cd -= delta
-        if enemy_visible and react_t <= 0.0 and fire_cd <= 0.0:
+        if can_fire and reload_t <= 0.0 and enemy_visible and react_t <= 0.0 and fire_cd <= 0.0:
             if d < float(wdata["range"]) * 0.9:
                 fire(d)
             burst_left -= 1
             if burst_left <= 0:
                 burst_left = int(wdata["bot_burst"]) + randi() % 2
                 fire_cd = rand_range(0.7, 1.4) * (1.35 - _skill() * 0.6) * float(wdata["bot_pause"])
+                if persona == "louco":
+                    fire_cd *= 0.7
             else:
                 fire_cd = float(wdata["delay"]) * float(wdata["bot_rate"])
+    elif state == "ambush":
+        face = _flat(last_seen - pos)
+    elif state in ["flee", "retreat", "evade"]:
+        want = _steer(goal, delta)
+        speed = MOVE_SPEED * 1.3
+        face = want
+    elif state == "flank":
+        want = _steer(goal, delta)
+        speed = MOVE_SPEED * 0.75
+        face = _flat(enemy.global_transform.origin - pos) if (enemy != null and is_instance_valid(enemy) and enemy_visible) else want
     else:
-        var to_g: Vector3 = _flat(goal - pos)
-        if to_g.length() > 2.0:
-            want = to_g.normalized()
+        want = _steer(goal, delta)
         face = want
         if state == "zone":
             speed = MOVE_SPEED * 1.25
+        elif state == "chase" and persona == "louco":
+            speed = MOVE_SPEED * 1.25
+        elif state == "loot" and not _has_ammo():
+            speed = MOVE_SPEED * 1.15
 
-    want = _avoid(want, delta)
+    # travado em alguma coisa? refaz a rota / desiste do item
+    stuck_acc += delta
+    if stuck_acc >= 1.3:
+        var moved: float = _flat(pos - stuck_pos).length()
+        if want.length() > 0.1 and moved < 0.5 and heal_t <= 0.0:
+            stuck_n += 1
+            path.clear()
+            path_t = 0.0
+            avoid_dir = want.rotated(Vector3.UP, rand_range(-2.0, 2.0))
+            avoid_hold = 0.8
+        else:
+            stuck_n = 0
+        stuck_pos = pos
+        stuck_acc = 0.0
+
+    var near_item: bool = state == "loot" and loot_item != null and _flat(goal - pos).length() < 5.0
+    if not near_item:
+        want = _avoid(want, delta)
     velocity.x = want.x * speed
     velocity.z = want.z * speed
 
@@ -637,7 +1226,7 @@ func _physics_process(delta: float) -> void:
 
 
 func fire(dist: float) -> void:
-    if enemy == null or not is_instance_valid(enemy):
+    if enemy == null or not is_instance_valid(enemy) or not _has_ammo():
         return
     var origin: Vector3 = global_transform.origin + Vector3(0, 1.3, 0)
     var tpos: Vector3 = enemy.global_transform.origin + Vector3(0, 1.0, 0)
@@ -646,12 +1235,23 @@ func fire(dist: float) -> void:
     var ev = enemy.get("velocity")
     if ev == null:
         ev = Vector3.ZERO
-    tpos += Vector3(ev.x, 0.0, ev.z) * clamp(dist / 40.0, 0.0, 1.0) * 0.35 * skill
+    var trust: float = 1.0
+    if enemy == target and main != null:
+        trust = main.brain.lead_trust()      # aprendeu o quanto o jogador é previsível
+    tpos += Vector3(ev.x, 0.0, ev.z) * clamp(dist / 40.0, 0.0, 1.0) * 0.35 * skill * trust
     # Aprendizado: se o jogador costuma desviar para um lado, mira um pouco para esse lado
+    # (e antecipa quando ele costuma inverter o desvio)
     if enemy == target and main != null:
         var f: Vector3 = _flat(tpos - origin).normalized()
-        tpos += f.cross(Vector3.UP) * main.brain.strafe_bias * 1.3 * skill
+        var bias: float = main.brain.strafe_bias
+        if main.brain.side_t > main.brain.flip_period * 0.8:
+            bias = -bias
+        tpos += f.cross(Vector3.UP) * bias * 1.3 * skill
     var spread: float = (0.35 + dist * 0.035) * (1.35 - skill)
+    # cauteloso: tiro certeiro quando o alvo está de costas
+    var efw: Vector3 = -enemy.global_transform.basis.z
+    if persona == "cauteloso" and efw.dot(_flat(tpos - origin).normalized()) > 0.3:
+        spread *= 0.6
     var muzzle: Vector3 = origin
     if chr != null and chr.rig != null and chr.lod == 0:
         muzzle = chr.rig.muzzle_global()
@@ -674,6 +1274,15 @@ func fire(dist: float) -> void:
                 c.take_damage(dd, self)
         if i < 2:
             FX.tracer(get_tree().current_scene, muzzle, end, Color(1.0, 0.45, 0.35))
+    mag -= 1
+    if mag <= 0:
+        if reserve > 0:
+            reload_t = float(wdata["reload"])
+            var take: int = int(min(int(wdata["mag"]), reserve))
+            mag = take
+            reserve -= take
+        else:
+            _out_of_ammo()
     main.snd(str(wdata["shot"]), origin, -5.0, rand_range(0.9, 1.0))
     main.alert(origin, self)
     if chr != null:
@@ -699,11 +1308,21 @@ func take_damage(amount: float, by = null) -> void:
         chr.hit_react(1.0 if randf() < 0.5 else -1.0)
     if by != null and main != null and chr != null and chr.lod <= 1:
         Juice.hit_body(get_tree().current_scene, global_transform.origin + Vector3(0, 1.2, 0), Vector3(0, 0, 1))
-    # Revida: vira para quem atirou e procura o atirador
-    if by != null and by != self and by is Spatial and not enemy_visible:
-        last_seen = by.global_transform.origin
-        lose_t = 6.0
-        state = "chase"
+    # Reage conforme a personalidade (e não persegue se estiver sem arma)
+    if by != null and by != self and by is Spatial:
+        last_hit_t = OS.get_ticks_msec() * 0.001
+        danger_pos = by.global_transform.origin
+        danger_t = 12.0
+        if not enemy_visible:
+            last_seen = by.global_transform.origin
+            lose_t = 6.0
+            if not _has_ammo() or persona == "fugao":
+                _start_flee(last_seen, 3.0)
+            elif persona == "cauteloso":
+                state = "ambush"
+                ambush_t = 5.0
+            else:
+                state = "chase"
     if health <= 0.0:
         die(by)
 
