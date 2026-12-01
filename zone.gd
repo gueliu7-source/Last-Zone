@@ -17,45 +17,15 @@ var to_radius: float = 150.0
 var from_center := Vector3.ZERO
 var to_center := Vector3.ZERO
 
-var mi
+var mi          # tornado (visual da parede da zona)
 var active := false   # a zona só começa a contar depois que o jogador pousa
 
 
 func _ready() -> void:
     pause_mode = Node.PAUSE_MODE_STOP
-    mi = MeshInstance.new()
-    mi.mesh = _build_tube()
-    var mat := SpatialMaterial.new()
-    mat.albedo_color = Color(1.0, 0.15, 0.1, 0.22)
-    mat.flags_transparent = true
-    mat.flags_unshaded = true
-    mat.params_cull_mode = SpatialMaterial.CULL_DISABLED
-    mi.material_override = mat
-    mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    mi = load("res://tornado.gd").new()
     add_child(mi)
     _update_visual()
-
-
-# Tubo aberto (sem tampas) com raio 1 e altura 80; é escalado conforme o raio da zona.
-func _build_tube() -> ArrayMesh:
-    var st := SurfaceTool.new()
-    st.begin(Mesh.PRIMITIVE_TRIANGLES)
-    var n: int = 64
-    var h: float = 400.0
-    for i in range(n):
-        var a0: float = TAU * float(i) / float(n)
-        var a1: float = TAU * float(i + 1) / float(n)
-        var b0 := Vector3(cos(a0), 0.0, sin(a0))
-        var b1 := Vector3(cos(a1), 0.0, sin(a1))
-        var t0 := Vector3(cos(a0), h, sin(a0))
-        var t1 := Vector3(cos(a1), h, sin(a1))
-        st.add_vertex(b0)
-        st.add_vertex(b1)
-        st.add_vertex(t1)
-        st.add_vertex(b0)
-        st.add_vertex(t1)
-        st.add_vertex(t0)
-    return st.commit()
 
 
 func _process(delta: float) -> void:

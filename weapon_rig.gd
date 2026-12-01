@@ -17,6 +17,7 @@ var ik_r = null
 var ik_l = null
 var wid := ""
 var cls := "rifle"
+var far_skip := 0.0
 var data := {}
 var enabled := true
 var ik_on := false
@@ -134,6 +135,12 @@ func hold_basis(pitch: float = 0.0) -> Basis:
 func _process(delta: float) -> void:
     if skel == null or gun == null or not visible:
         return
+    if chr.lod == 2 and chr.current != "death":      # bot longe: a arma fica parada na pose atual
+        far_skip += delta
+        if far_skip < 0.25:
+            return
+        delta = far_skip
+        far_skip = 0.0
     if chr.current == "death":
         visible = false
         set_ik(false)

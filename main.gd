@@ -5,6 +5,7 @@ extends Spatial
 const PlayerScript = preload("res://player.gd")
 const BotScript = preload("res://bot.gd")
 const ZoneScript = preload("res://zone.gd")
+const StormFx = preload("res://storm_fx.gd")
 const FX = preload("res://fx.gd")
 const MapData = preload("res://map_data.gd")
 const Sfx = preload("res://sfx.gd")
@@ -34,6 +35,7 @@ const AMMO_ITEMS := 84
 var rng := RandomNumberGenerator.new()
 var player
 var zone
+var storm
 var env
 var bots: Array = []
 var lod_nodes: Array = []     # [MeshInstance, é_detalhado, centro_xz] — troca detalhe por distância
@@ -88,6 +90,7 @@ var lod_radius := 62.0
 var fps_timer := -4.0
 
 var hud
+var hud_txt_t := 0.0
 var lbl_top_left
 var lbl_top_right
 var lbl_fps
@@ -124,6 +127,8 @@ func _ready() -> void:
 
     zone = ZoneScript.new()
     add_child(zone)
+    storm = StormFx.new()
+    add_child(storm)
 
     var cf := ConfigFile.new()
     if cf.load(SETTINGS_FILE) == OK:
@@ -731,7 +736,7 @@ func _update_loops(delta: float) -> void:
         elif player.mode == "chute":
             wind_db = -13.0
         else:
-            wind_db = -27.0
+            wind_db = -27.0 + storm.k * 14.0
     loop_wind.volume_db = lerp(loop_wind.volume_db, wind_db, min(4.0 * delta, 1.0))
     loop_engine.volume_db = lerp(loop_engine.volume_db, eng_db, min(4.0 * delta, 1.0))
 
@@ -939,6 +944,12 @@ func _animate_hud(delta: float) -> void:
 
 func _update_hud(captured: bool) -> void:
     _animate_hud(get_process_delta_time())
+    # os textos mudam devagar: atualiza ~7x por segundo em vez de todo quadro
+    hud_txt_t -= get_process_delta_time()
+    if hud_txt_t > 0.0:
+        lbl_cross.visible = captured and not game_over
+        return
+    hud_txt_t = 0.14
     var alive_count: int = _alive_bots()
     if player.alive:
         alive_count += 1
@@ -1115,6 +1126,7 @@ func _process(delta: float) -> void:
 
     _update_loops(delta)
     zone.mi.visible = (player.mode == "ground" or player.mode == "drive")   # no ar a parede da zona atrapalharia a vista
+    storm.update(delta, player, zone, env, sun_light, funcref(self, "snd"))
 
     nav_budget = 4
     # A IA observa como o jogador se move durante os tiroteios

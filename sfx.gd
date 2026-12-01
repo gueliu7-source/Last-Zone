@@ -147,6 +147,18 @@ static func build_all() -> Dictionary:
         a[i] = v * 0.5
     bank["zone"] = _to_stream(a, false)
 
+    # --- trovão (ruído grave com ataque seco e cauda longa)
+    a = _buf(2.6)
+    var th1: float = 0.0
+    var th2: float = 0.0
+    for i in range(a.size()):
+        var t: float = float(i) / RATE
+        th1 += (randf() * 2.0 - 1.0 - th1) * 0.035
+        th2 += (th1 - th2) * 0.12
+        var env_t: float = min(t * 40.0, 1.0) * exp(-t * 1.5) * (0.7 + 0.3 * sin(t * 9.0))
+        a[i] = clamp(th2 * 9.0 * env_t, -0.9, 0.9) * 0.8
+    bank["thunder"] = _to_stream(a, false)
+
     # --- derrota (descendo)
     a = _buf(1.0)
     ph = 0.0

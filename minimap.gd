@@ -93,7 +93,14 @@ func build_map(chao, piece_nodes: Array, PData) -> void:
     tex.create_from_image(img, Texture.FLAG_FILTER)
 
 
-func _process(_d: float) -> void:
+var upd_t := 0.0
+
+
+func _process(d: float) -> void:
+    upd_t -= d
+    if upd_t > 0.0:
+        return
+    upd_t = 0.033            # 30 redesenhos por segundo bastam para um minimapa
     var vs: Vector2 = get_viewport_rect().size
     rect_position = Vector2(vs.x - SIZE - 14.0, 64.0)
     update()

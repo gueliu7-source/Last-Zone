@@ -13,6 +13,9 @@ func _ready() -> void:
     set_anchors_and_margins_preset(Control.PRESET_WIDE)
 
 
+var upd_t := 0.0
+
+
 func _process(delta: float) -> void:
     if main == null or main.player == null:
         return
@@ -22,7 +25,10 @@ func _process(delta: float) -> void:
         ghost = max(shown, ghost - delta * 22.0)
     else:
         ghost = shown
-    update()
+    upd_t -= delta
+    if upd_t <= 0.0:
+        upd_t = 0.025
+        update()
 
 
 func _txt(f, pos: Vector2, s: String, col: Color = Color(1, 1, 1)) -> void:
