@@ -16,6 +16,7 @@ var flash: MeshInstance
 var ik_r = null
 var ik_l = null
 var wid := ""
+var cls := "rifle"
 var data := {}
 var enabled := true
 var ik_on := false
@@ -84,13 +85,14 @@ func _rest_cs(i: int) -> Transform:
 
 func equip(id: String, play_draw: bool = true) -> void:
     wid = id
+    cls = str(Weapons.get_data(id).get("cls", id))
     data = Weapons.get_data(id)
     if gun != null:
         gun.queue_free()
         gun = null
-    var res = load(data["model"])
-    if res != null:
-        gun = res.instance()
+    var inst = Weapons.make_model(id)
+    if inst != null:
+        gun = inst
         add_child(gun)
         gun.rotation = Vector3.ZERO
         # sombreamento simples (sem contorno): o material do glb já tem cor de vértice
@@ -155,9 +157,9 @@ func _process(delta: float) -> void:
     pos.z += k * 0.05 * rec
     pos.y += k * 0.012 * rec
     pitch += k * 0.10 * rec
-    if wid == "shotgun":
+    if cls == "shotgun":
         pitch += k * 0.10
-    kick = max(kick - delta * (7.0 if wid == "rifle" else 5.0), 0.0)
+    kick = max(kick - delta * (7.0 if cls == "rifle" else 5.0), 0.0)
     # estados
     if state != "idle":
         state_t += delta
@@ -184,10 +186,10 @@ func _chest_cs() -> Transform:
 # deslocamento por locomoção (suave; run_amt/sprint_amt/air_amt vêm do personagem)
 func _loco_offset() -> Vector3:
     var v := Vector3.ZERO
-    if wid == "pistol":
+    if cls == "pistol":
         v += Vector3(0.0, -0.05, 0.03) * run_amt
         v += Vector3(0.02, -0.12, 0.0) * sprint_amt
-    elif wid == "rifle":
+    elif cls == "rifle":
         v += Vector3(-0.02, -0.07, 0.05) * run_amt
         v += Vector3(-0.04, -0.14, 0.08) * sprint_amt
     else:
@@ -199,9 +201,9 @@ func _loco_offset() -> Vector3:
 
 func _loco_pitch() -> float:
     var p := 0.0
-    if wid == "pistol":
+    if cls == "pistol":
         p += -0.10 * run_amt + -0.3 * sprint_amt
-    elif wid == "rifle":
+    elif cls == "rifle":
         p += -0.12 * run_amt + -0.55 * sprint_amt
     else:
         p += -0.12 * run_amt + -0.50 * sprint_amt
@@ -237,7 +239,7 @@ const EVENTS := {
 
 func _events() -> void:
     if state == "reload":
-        if wid == "shotgun":
+        if cls == "shotgun":
             var total: float = float(data["reload"])
             var cyc: int = int(floor(state_t / total))
             var c: float = fmod(state_t, total) / total
@@ -246,7 +248,7 @@ func _events() -> void:
                 emit_signal("sound", "shell")
         else:
             var u: float = state_t / float(data["reload"])
-            for e in EVENTS.get(wid, []):
+            for e in EVENTS.get(cls, []):
                 if u >= e[0] and not ev_done.has(e[1]):
                     ev_done[e[1]] = true
                     emit_signal("sound", e[1])
@@ -271,7 +273,7 @@ func _lerpk(keys: Array, t: float):
 
 
 func reload_length() -> float:
-    if wid == "shotgun":
+    if cls == "shotgun":
         return 0.0
     return float(data["reload"])
 
@@ -281,7 +283,7 @@ func _reload_pose(t: float) -> Array:
     var total: float = float(data["reload"])
     var u: float = t / total
     var keys: Array
-    if wid == "pistol":
+    if cls == "pistol":
         # inclina a arma, mão esquerda desce ao cinto, tira o pente, coloca outro, desliza
         keys = [
             [0.0, z, 0.0, 0.0, 0.0, z],
@@ -291,7 +293,7 @@ func _reload_pose(t: float) -> Array:
             [0.72, Vector3(0.02, -0.05, 0.04), 0.30, 0.55, -0.1, Vector3(-0.02, -0.06, 0.0)],
             [0.86, Vector3(0.01, -0.02, 0.02), 0.1, 0.1, 0.0, Vector3(-0.02, 0.0, 0.1)],
             [1.0, z, 0.0, 0.0, 0.0, z]]
-    elif wid == "rifle":
+    elif cls == "rifle":
         # arma sobe e vira de lado, mão esquerda puxa o pente e o troca, puxa o ferrolho
         keys = [
             [0.0, z, 0.0, 0.0, 0.0, z],
@@ -325,7 +327,7 @@ func on_fire() -> void:
     flash_t = 0.05
     flash.rotation.z = randf() * TAU
     flash.scale = Vector3.ONE * (float(data["flash"]) / 0.15)
-    if wid == "shotgun":
+    if cls == "shotgun" and bool(data.get("pump", true)):
         state = "pump"
         state_t = -0.22
         ev_done.clear()

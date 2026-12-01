@@ -4,8 +4,13 @@ extends Reference
 
 const Weapons = preload("res://weapons.gd")
 
-const AMMO_AMOUNT := {"pistol": 24, "rifle": 40, "shotgun": 10}
-const AMMO_COLOR := {"pistol": Color(1.0, 0.82, 0.15), "rifle": Color(0.95, 0.45, 0.1), "shotgun": Color(0.9, 0.15, 0.15)}
+const AMMO_AMOUNT := {"pistol": 24, "rifle": 40, "shotgun": 10, "revolver": 12, "deagle": 16, "mpistol": 48,
+    "smg": 48, "ak": 40, "burst": 36, "dmr": 20, "sniper": 10, "lmg": 90, "autosg": 16, "doublesg": 8}
+const AMMO_COLOR := {"pistol": Color(1.0, 0.82, 0.15), "rifle": Color(0.95, 0.45, 0.1), "shotgun": Color(0.9, 0.15, 0.15),
+    "revolver": Color(0.95, 0.95, 0.95), "deagle": Color(0.85, 0.65, 0.2), "mpistol": Color(1.0, 0.6, 0.7),
+    "smg": Color(0.2, 0.85, 0.85), "ak": Color(0.7, 0.4, 0.15), "burst": Color(0.6, 0.35, 0.95),
+    "dmr": Color(0.4, 0.9, 0.3), "sniper": Color(0.3, 0.5, 1.0), "lmg": Color(0.95, 0.9, 0.2),
+    "autosg": Color(1.0, 0.35, 0.65), "doublesg": Color(0.6, 0.1, 0.1)}
 
 
 static func _add_box(st: SurfaceTool, c: Vector3, sz: Vector3, col: Color) -> void:
@@ -77,11 +82,13 @@ static func ammo_mesh(wid: String) -> ArrayMesh:
     _add_box(st, Vector3(0, 0.15, 0), Vector3(0.52, 0.26, 0.34), olive)
     _add_box(st, Vector3(0, 0.285, 0), Vector3(0.54, 0.03, 0.36), olive.darkened(0.25))
     _add_box(st, Vector3(0, 0.15, 0), Vector3(0.12, 0.275, 0.355), col)       # faixa da cor da arma
-    if wid == "pistol":
+    var wd: Dictionary = Weapons.get_data(wid)
+    var ac: String = str(wd.get("ammo_cls", wd.get("cls", wid)))
+    if ac == "pistol":
         for i in range(3):
             _add_box(st, Vector3(-0.17 + 0.17 * i, 0.34, 0), Vector3(0.07, 0.10, 0.07), brass)
             _add_box(st, Vector3(-0.17 + 0.17 * i, 0.405, 0), Vector3(0.055, 0.035, 0.055), Color(0.6, 0.6, 0.62))
-    elif wid == "rifle":
+    elif ac == "rifle":
         for i in range(4):
             _add_box(st, Vector3(-0.2 + 0.133 * i, 0.38, 0), Vector3(0.05, 0.17, 0.05), brass)
             _add_box(st, Vector3(-0.2 + 0.133 * i, 0.485, 0), Vector3(0.04, 0.045, 0.04), Color(0.35, 0.3, 0.28))
@@ -108,12 +115,8 @@ static func make(kind: String, wid: String, cache: Dictionary) -> Spatial:
     var mi := MeshInstance.new()
     if kind == "weapon":
         if not cache.has(key):
-            var d: Dictionary = Weapons.get_data(wid)
-            var res = load(d["model"])
-            cache[key] = res
-        var inst = null
-        if cache[key] != null:
-            inst = cache[key].instance()
+            cache[key] = true
+        var inst = Weapons.make_model(wid)
         if inst != null:
             inst.scale = Vector3(2.0, 2.0, 2.0)
             inst.translation = Vector3(0, 0.5, 0)

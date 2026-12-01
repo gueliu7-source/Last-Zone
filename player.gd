@@ -41,6 +41,7 @@ var chr = null
 var model_path := "res://player.glb"   # o main define qual personagem antes de adicionar
 var gun_node = null
 var wid := "rifle"
+var burst_left := 0
 var wdata := {}
 var armed := false          # começa sem arma: precisa achar uma
 var owned := {}             # armas que o jogador já pegou
@@ -168,11 +169,11 @@ func _input(event: InputEvent) -> void:
         var m = get_tree().current_scene
         if "started" in m and m.started:
             if event.scancode == KEY_1:
-                select_weapon("pistol")
+                select_class("pistol")
             elif event.scancode == KEY_2:
-                select_weapon("rifle")
+                select_class("rifle")
             elif event.scancode == KEY_3:
-                select_weapon("shotgun")
+                select_class("shotgun")
             elif event.scancode >= KEY_4 and event.scancode <= KEY_6:
                 use_slot(event.scancode - KEY_4)
             elif event.scancode >= KEY_7 and event.scancode <= KEY_9:
@@ -214,7 +215,7 @@ func _physics_process(delta: float) -> void:
         reload_t -= delta
         if reload_t <= 0.0:
             var mag: int = int(wdata["mag"])
-            if wid == "shotgun":
+            if Weapons.cls_of(wid) == "shotgun":
                 if reserve > 0 and ammo < mag:
                     ammo += 1
                     reserve -= 1
@@ -222,7 +223,8 @@ func _physics_process(delta: float) -> void:
                     reloading = false
                     if chr != null and chr.rig != null:
                         chr.rig.cancel()
-                    _snd("pump", null, -6.0)
+                    if bool(wdata.get("pump", true)):
+                        _snd("pump", null, -6.0)
                 else:
                     reload_t = float(wdata["reload"])
             else:
@@ -281,7 +283,9 @@ func _physics_process(delta: float) -> void:
     var click: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(BUTTON_LEFT)
     if click:
         aim_t = 0.7
-    if click and (bool(wdata["auto"]) or not trigger_prev):
+    if burst_left > 0 and armed and fire_cd <= 0.0:
+        shoot()
+    elif click and (bool(wdata["auto"]) or not trigger_prev):
         shoot()
     trigger_prev = click
 
@@ -366,6 +370,7 @@ func select_weapon(id: String) -> void:
     if armed:
         wstate[wid] = [ammo, reserve]
     reloading = false
+    burst_left = 0
     wid = id
     wdata = Weapons.get_data(id)
     ammo = wstate[id][0]
@@ -379,6 +384,18 @@ func select_weapon(id: String) -> void:
         gun_node = chr.rig
         if gun_node != null:
             gun_node.visible = true
+
+
+# teclas 1/2/3: primeira arma da classe (mão / fuzil / escopeta); apertar de novo alterna dentro da classe
+func select_class(c: String) -> void:
+    var list := []
+    for id in Weapons.LIST:
+        if owned.has(id) and Weapons.cls_of(id) == c:
+            list.append(id)
+    if list.empty():
+        return
+    var i: int = list.find(wid) if armed else -1
+    select_weapon(list[(i + 1) % list.size()])
 
 
 func cycle_weapon(dir: int) -> void:
@@ -558,13 +575,14 @@ func shoot() -> void:
         return
     if reloading:
         # a escopeta pode ser interrompida para atirar
-        if wid == "shotgun" and ammo > 0:
+        if Weapons.cls_of(wid) == "shotgun" and ammo > 0:
             reloading = false
             if chr != null and chr.rig != null:
                 chr.rig.cancel()
         else:
             return
     if ammo <= 0:
+        burst_left = 0
         if dry_t <= 0.0:
             _snd(str(wdata["dry"]), null, -4.0)
             dry_t = 0.4
@@ -572,8 +590,13 @@ func shoot() -> void:
         return
     ammo -= 1
     fire_cd = float(wdata["delay"])
+    var nb: int = int(wdata.get("burst", 0))
+    if nb > 0:
+        burst_left = burst_left - 1 if burst_left > 0 else nb - 1
+        if burst_left > 0:
+            fire_cd = float(wdata.get("burst_gap", 0.055))
     aim_t = 0.7
-    _snd(str(wdata["shot"]), null, -3.0, 1.0 + rand_range(-1.0, 1.0) * float(wdata["pitch_var"]))
+    _snd(str(wdata["shot"]), null, -3.0, float(wdata.get("pitch", 1.0)) * (1.0 + rand_range(-1.0, 1.0) * float(wdata["pitch_var"])))
     if chr != null:
         chr.play_once("shoot")
         if chr.rig != null:
@@ -621,7 +644,7 @@ func shoot() -> void:
         if get_tree().current_scene.has_method("hit_confirm"):
             get_tree().current_scene.hit_confirm()
     Juice.smoke(get_tree().current_scene, muzzle, base_dir)
-    if wid != "shotgun":
+    if Weapons.cls_of(wid) != "shotgun":
         Juice.shell(get_tree().current_scene, muzzle - base_dir * 0.35, bas.x)
     var mn = get_tree().current_scene
     if mn.has_method("alert"):
@@ -658,7 +681,7 @@ func add_ammo(n: int) -> void:
     reserve += n
     for id in wstate:
         if id != wid:
-            wstate[id][1] += int(n * (0.5 if id == "pistol" else 0.25))
+            wstate[id][1] += int(n * (0.5 if Weapons.cls_of(id) == "pistol" else 0.25))
 
 
 # ---------------------------------------------------------------- avião e paraquedas

@@ -597,7 +597,8 @@ func _spawn_pickups(spots: Array) -> void:
     var nm: int = int(MEDKIT_ITEMS * k)
     var na: int = int(AMMO_ITEMS * k)
     var kinds: Array = []
-    var wlist: Array = ["rifle", "rifle", "pistol", "pistol", "shotgun"]
+    var wlist: Array = ["pistol", "rifle", "smg", "ak", "shotgun", "mpistol", "revolver", "burst", "dmr", "pistol", "rifle",
+        "lmg", "deagle", "autosg", "sniper", "doublesg", "shotgun", "smg", "ak", "mpistol", "revolver", "rifle", "pistol", "burst"]
     for i in range(nw):
         kinds.append(["weapon", wlist[i % wlist.size()]])
     for i in range(nm):
@@ -977,7 +978,7 @@ func _update_hud(captured: bool) -> void:
         if captured:
             lbl_center.text = ""
         else:
-            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 troca de arma  •  4/5/6 usa item  •  7/8/9 solta item  •  Fique dentro da zona segura!"
+            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 pistola/fuzil/escopeta (repita p/ alternar)  •  Roda do mouse troca  •  4/5/6 usa item  •  7/8/9 solta item  •  Fique dentro da zona segura!"
 
 
 func _char_menu() -> String:

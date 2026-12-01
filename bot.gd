@@ -280,11 +280,14 @@ func set_persona(p: String) -> void:
 
 
 func _rank(id: String) -> float:
-    var r: float = {"rifle": 3.0, "shotgun": 2.0, "pistol": 1.0}.get(id, 1.0)
-    if persona == "louco" and id == "shotgun":
-        r = 3.4
-    if persona == "fugao" and id == "pistol":
-        r = 1.6
+    var r: float = Weapons.rank_of(id)
+    var wc: String = Weapons.cls_of(id)
+    if persona == "louco" and wc == "shotgun":
+        r = max(r, 3.4)
+    if persona == "fugao" and wc == "pistol":
+        r = max(r, 1.6)
+    if persona == "cauteloso" and id == "sniper":
+        r = 3.3
     return r
 
 
@@ -1283,7 +1286,7 @@ func fire(dist: float) -> void:
             reserve -= take
         else:
             _out_of_ammo()
-    main.snd(str(wdata["shot"]), origin, -5.0, rand_range(0.9, 1.0))
+    main.snd(str(wdata["shot"]), origin, -5.0, float(wdata.get("pitch", 1.0)) * rand_range(0.9, 1.0))
     main.alert(origin, self)
     if chr != null:
         chr.play_once("shoot")
