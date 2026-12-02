@@ -634,6 +634,45 @@ static func road_path(pts: Array) -> Array:
     return out
 
 
+# ---- tipo de superfície num ponto (para o som dos passos): estrada, calçada ou o tipo da célula do chão
+var _rsegs: Array = []        # [x0, z0, x1, z1, meia-largura, calçada]
+
+
+func _build_rsegs() -> void:
+    _rsegs = []
+    for r in roads:
+        if r["p"].size() < 2:
+            continue
+        var path: Array = road_path(r["p"])
+        var half: float = float(r["l"]) * 0.5
+        var walk: float = float(r["c"])
+        for i in range(path.size() - 1):
+            _rsegs.append([path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, half, walk])
+
+
+func surface_at(x: float, z: float) -> String:
+    var walk := false
+    var p := Vector2(x, z)
+    for s in _rsegs:
+        var a := Vector2(s[0], s[1])
+        var ab := Vector2(s[2], s[3]) - a
+        var l2: float = ab.length_squared()
+        var t: float = 0.0
+        if l2 > 0.0001:
+            t = clamp((p - a).dot(ab) / l2, 0.0, 1.0)
+        var d: float = p.distance_to(a + ab * t)
+        if d <= float(s[4]):
+            return "asfalto"
+        if d <= float(s[4]) + float(s[5]):
+            walk = true
+    if walk:
+        return "calcada"
+    var t_id: int = get_type(cell_ix(x), cell_iz(z))
+    if t_id < 0 or t_id >= TYPES.size():
+        return "grama"
+    return str(TYPES[t_id][0])
+
+
 func clear_roads() -> void:
     if road_root != null and is_instance_valid(road_root):
         road_root.queue_free()
@@ -645,6 +684,7 @@ func build_roads(parent: Node) -> void:
     road_root = Spatial.new()
     road_root.name = "Estradas"
     parent.add_child(road_root)
+    _build_rsegs()
     var road_tex = _load_tex("res://texturas/estrada.png")
     if road_tex == null:
         road_tex = _road_tex()

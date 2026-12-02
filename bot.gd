@@ -85,6 +85,7 @@ var n_vis := 0
 # --- itens / munição ---
 var medkits := 0
 var heal_t := 0.0
+var step_t := 0.0
 var ammo_store := {}         # id da arma -> [carregador, reserva]
 var mag := 0
 var reserve := 0
@@ -1222,6 +1223,17 @@ func _physics_process(delta: float) -> void:
     velocity.x /= sk
     velocity.z /= sk
 
+    # passos audíveis só dos bots perto do jogador (som 3D, superfície sob o bot)
+    if want.length() > 0.1 and is_on_floor() and main.player != null:
+        step_t -= delta
+        if step_t <= 0.0:
+            var run: bool = speed > MOVE_SPEED * 1.15
+            step_t = 0.3 if run else 0.45
+            var pp: Vector3 = main.player.translation
+            if Vector2(pos.x - pp.x, pos.z - pp.z).length() < 32.0:
+                var stk: String = "step_%s_%d" % [main.surface_at(pos), randi() % 3]
+                if main.sfx_bank.has(stk):
+                    main.snd(stk, pos, -9.0 if run else -12.0, rand_range(0.9, 1.1))
     if chr != null:
         chr.locomote(want.length() > 0.1, speed > MOVE_SPEED * 1.15, is_on_floor(), velocity.y, delta)
         if chr.lod == 0:
