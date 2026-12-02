@@ -4,6 +4,7 @@ signal sound(name)
 # Animações (empunhar, correr, recuo, recarregar, sacar) são calculadas em código por arma.
 
 const Weapons = preload("res://weapons.gd")
+const OutlineLib = preload("res://outline.gd")
 
 var chr = null
 var skel: Skeleton = null
@@ -17,6 +18,8 @@ var ik_r = null
 var ik_l = null
 var wid := ""
 var cls := "rifle"
+var ads_k := 0.0          # 0..1: mirando (arma sobe para a frente dos olhos)
+var aim_pitch := 0.0      # inclinação vertical da câmera
 var far_skip := 0.0
 var data := {}
 var enabled := true
@@ -96,8 +99,9 @@ func equip(id: String, play_draw: bool = true) -> void:
         gun = inst
         add_child(gun)
         gun.rotation = Vector3.ZERO
-        # sombreamento simples (sem contorno): o material do glb já tem cor de vértice
+        # sombreamento simples + contorno fino (o material do glb já tem cor de vértice)
         _set_unshadowed(gun)
+        OutlineLib.apply_tree(gun)
     sup.translation = data["support"]
     muz.translation = data["muzzle"]
     if play_draw:
@@ -173,6 +177,19 @@ func _process(delta: float) -> void:
         _events()
         var r: Array = _state_pose()
         pos += r[0]; pitch += r[1]; roll += r[2]; yaw += r[3]; sup_off += r[4]
+    if ads_k > 0.001:
+        # ao mirar, a arma vai para a frente do olho (câmera em 1ª pessoa) e acompanha a inclinação da câmera
+        var eye := Vector3(0.13, 1.62, -0.12)
+        var hold_ads := Vector3(0.17, 1.62 - float(d["muzzle"].y) - 0.03, -0.52)
+        var pv: Vector3 = hold_ads - eye
+        var yp: float = pv.y * cos(aim_pitch) - pv.z * sin(aim_pitch)
+        var zp: float = pv.y * sin(aim_pitch) + pv.z * cos(aim_pitch)
+        var target := Vector3(hold_ads.x, eye.y + yp, eye.z + zp)
+        var ak: float = ads_k * ads_k * (3.0 - 2.0 * ads_k)
+        pos = pos.linear_interpolate(target, ak)
+        pitch = lerp(pitch, aim_pitch + float(d["hold_pitch"]) + k * 0.10 * rec, ak)
+        roll = lerp(roll, 0.0, ak)
+        sup_off = sup_off.linear_interpolate(Vector3.ZERO, ak)
     flash_t = max(flash_t - delta, 0.0)
     flash.visible = flash_t > 0.0
 

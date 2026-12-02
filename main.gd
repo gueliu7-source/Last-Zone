@@ -3,9 +3,11 @@ extends Spatial
 # Tudo é feito para rodar leve em PCs fracos (GLES2, sem sombras, 960x540).
 
 const PlayerScript = preload("res://player.gd")
+const OutlineLib = preload("res://outline.gd")
 const BotScript = preload("res://bot.gd")
 const ZoneScript = preload("res://zone.gd")
 const StormFx = preload("res://storm_fx.gd")
+const ScopeUI = preload("res://scope_ui.gd")
 const FX = preload("res://fx.gd")
 const MapData = preload("res://map_data.gd")
 const Sfx = preload("res://sfx.gd")
@@ -36,6 +38,8 @@ var rng := RandomNumberGenerator.new()
 var player
 var zone
 var storm
+var scope_ui
+var ambience
 var env
 var bots: Array = []
 var lod_nodes: Array = []     # [MeshInstance, é_detalhado, centro_xz] — troca detalhe por distância
@@ -269,6 +273,10 @@ func _build_island() -> void:
             else:
                 pmat.set_shader_param("strength", 0.0)
             island_mat_ref = pmat
+        # contorno preto fino nas peças (prédios, árvores, caixas...): 2ª passada do material das peças
+        if island_mat_ref == island_mat:
+            island_mat_ref = island_mat.duplicate()
+        island_mat_ref.next_pass = OutlineLib.mesh_mat()
         _style_island(root, island_mat, grass_mat)
         if pieces_ok:
             _add_pieces(island_mat_ref)
@@ -410,7 +418,9 @@ func _add_pieces(mat: Material) -> void:
     if not pieces_h.EMPTY_BASE:
         var fx := MeshInstance.new()
         fx.mesh = pieces_h.fixed_mesh
-        fx.material_override = mat
+        var fm = mat.duplicate()
+        fm.next_pass = null          # estradas/chão não levam contorno
+        fx.material_override = fm
         fx.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
         add_child(fx)
     if editing:
@@ -683,6 +693,18 @@ func _player_collect(p: Dictionary) -> bool:
 
 # ---------------------------------------------------------------- som
 
+# tipo de chão sob um ponto: grama, areia, terra, pedra, calcada, concreto, asfalto, agua ou madeira (andares de cima)
+func surface_at(p: Vector3) -> String:
+    if p.y > 1.6:
+        return "madeira"
+    if chao == null:
+        return "grama"
+    var s: String = chao.surface_at(p.x, p.z)
+    if s == "vazio":
+        return "agua"
+    return s
+
+
 func _setup_audio() -> void:
     sfx_bank = Sfx.build_all()
     loop_wind = AudioStreamPlayer.new()
@@ -695,6 +717,14 @@ func _setup_audio() -> void:
     loop_engine.volume_db = -60.0
     add_child(loop_engine)
     loop_engine.play()
+    # sons novos (passos, tiros por arma, ambiente) são gerados em segundo plano; até lá valem os antigos
+    for id in Weapons.LIST:
+        var sn: String = str(Weapons.get_data(id)["shot"])
+        if not sfx_bank.has(sn):
+            sfx_bank[sn] = sfx_bank["shot_" + Weapons.cls_of(id)]
+    ambience = load("res://ambience.gd").new()
+    add_child(ambience)
+    ambience.setup(self)
 
 
 # pos == null: som "na cabeça" (2D). Com posição: som 3D que some com a distância.
@@ -763,6 +793,7 @@ func _make_plane() -> Spatial:
         mi.material_override = pt[2]
         mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
         root.add_child(mi)
+    OutlineLib.apply_tree(root)
     return root
 
 
@@ -903,6 +934,9 @@ func _build_hud() -> void:
     lbl_cross = _make_full_label(24)
     lbl_cross.text = "+"
     lbl_cross.visible = false
+    scope_ui = ScopeUI.new()
+    add_child(scope_ui)
+    scope_ui.setup(self)
 
     vignette = ColorRect.new()
     vignette.set_anchors_and_margins_preset(Control.PRESET_WIDE)
@@ -989,7 +1023,7 @@ func _update_hud(captured: bool) -> void:
         if captured:
             lbl_center.text = ""
         else:
-            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 pistola/fuzil/escopeta (repita p/ alternar)  •  Roda do mouse troca  •  4/5/6 usa item  •  7/8/9 solta item  •  Fique dentro da zona segura!"
+            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 pistola/fuzil/escopeta (repita p/ alternar)  •  Botão direito: mirar  •  Roda do mouse troca  •  4/5/6 usa item  •  7/8/9 solta item  •  Fique dentro da zona segura!"
 
 
 func _char_menu() -> String:
@@ -1019,6 +1053,7 @@ func _region_name(p: Vector3) -> String:
 
 func set_quality(q: int) -> void:
     quality = q
+    OutlineLib.set_enabled(q < 2)        # modo mais leve (F2): sem contorno nos objetos
     if player.mode != "ground" and player.mode != "drive":
         return
     var cam = player.cam

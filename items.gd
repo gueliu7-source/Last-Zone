@@ -3,6 +3,7 @@ extends Reference
 # Cada item é UMA malha só (partes unidas, cor por vértice) para pesar pouco.
 
 const Weapons = preload("res://weapons.gd")
+const OutlineLib = preload("res://outline.gd")
 
 const AMMO_AMOUNT := {"pistol": 24, "rifle": 40, "shotgun": 10, "revolver": 12, "deagle": 16, "mpistol": 48,
     "smg": 48, "ak": 40, "burst": 36, "dmr": 20, "sniper": 10, "lmg": 90, "autosg": 16, "doublesg": 8}
@@ -158,6 +159,7 @@ static func make(kind: String, wid: String, cache: Dictionary) -> Spatial:
     beam.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
     root.add_child(beam)
     root.scale = Vector3(1.35, 1.35, 1.35)
+    OutlineLib.apply_tree(root)         # contorno fino nos itens (o facho de luz é transparente e fica de fora)
     return root
 
 

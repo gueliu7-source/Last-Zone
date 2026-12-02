@@ -5,6 +5,7 @@ signal died
 signal landed
 
 const FX = preload("res://fx.gd")
+const OutlineLib = preload("res://outline.gd")
 const CharacterScript = preload("res://character.gd")
 const Weapons = preload("res://weapons.gd")
 const Juice = preload("res://juice.gd")
@@ -80,6 +81,26 @@ const USE_TIME := 1.4
 const STACK_MAX := {"health": 3, "ammo": 2}
 var body_yaw := 0.0     # para onde o corpo olha (a câmera é independente, como no Free Fire)
 var aim_t := 0.0
+var ads := 0.0              # 0 = câmera normal, 1 = mirando (botão direito): visão em 1ª pessoa / luneta
+var aim_held := false
+const EYE_POS := Vector3(0.13, 1.62, -0.12)       # câmera ao mirar (altura dos olhos, na frente da cabeça)
+const ADS_FOV := 58.0
+
+
+func scope_kind() -> String:
+    return str(wdata.get("scope", "")) if armed else ""
+
+
+# campo de visão dentro da luneta (zoom em relação ao FOV de mira)
+func scope_fov() -> float:
+    var zoom: float = max(float(wdata.get("zoom", 2.0)), 1.0)
+    return rad2deg(2.0 * atan(tan(deg2rad(ADS_FOV) * 0.5) / zoom))
+
+
+# true: a luneta é uma 2ª câmera (imagem dentro do círculo, como no Free Fire); false: zoom na tela inteira (modo leve)
+func scope_pip() -> bool:
+    var m = get_tree().current_scene
+    return "quality" in m and m.quality == 0
 
 
 func _ready() -> void:
@@ -183,9 +204,16 @@ func _input(event: InputEvent) -> void:
             cycle_weapon(-1)
         elif event.button_index == BUTTON_WHEEL_DOWN:
             cycle_weapon(1)
+    if event is InputEventMouseButton and event.button_index == BUTTON_RIGHT:
+        aim_held = event.pressed and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
     if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
-        rotate_y(-event.relative.x * MOUSE_SENS)
-        pitch = clamp(pitch - event.relative.y * MOUSE_SENS, -1.3, 1.2)
+        var sens: float = MOUSE_SENS
+        if ads > 0.0 and scope_kind() != "":
+            sens *= lerp(1.0, scope_fov() / ADS_FOV, ads)       # mira lenta em luneta com zoom
+        elif ads > 0.0:
+            sens *= lerp(1.0, 0.8, ads)
+        rotate_y(-event.relative.x * sens)
+        pitch = clamp(pitch - event.relative.y * sens, -1.3, 1.2)
         arm.rotation.x = pitch + cam_kick
 
 
@@ -193,6 +221,10 @@ func _physics_process(delta: float) -> void:
     if not alive:
         return
 
+    if mode != "ground":
+        ads = 0.0
+        if chr != null and chr.rig != null:
+            chr.rig.ads_k = 0.0
     if mode == "plane":
         if plane != null:
             translation = plane.translation + Vector3(0, -4.0, 0)
@@ -255,8 +287,9 @@ func _physics_process(delta: float) -> void:
     dir = dir.normalized()
 
     var spd: float = SPEED
-    if Input.is_key_pressed(KEY_SHIFT):
+    if Input.is_key_pressed(KEY_SHIFT) and ads < 0.3:
         spd = SPRINT_SPEED
+    spd *= lerp(1.0, 0.62, ads)
     velocity.x = dir.x * spd
     velocity.z = dir.z * spd
     velocity = move_and_slide(velocity, Vector3.UP, true)
@@ -269,7 +302,11 @@ func _physics_process(delta: float) -> void:
     if dir.length() > 0.1 and is_on_floor():
         step_t -= delta
         if step_t <= 0.0:
-            _snd("step", null, -9.0, rand_range(0.9, 1.1))
+            var sf: String = get_tree().current_scene.surface_at(global_transform.origin)
+            var sk: String = "step_%s_%d" % [sf, randi() % 3]
+            if not get_tree().current_scene.sfx_bank.has(sk):
+                sk = "step"
+            _snd(sk, null, -7.0 if spd >= SPRINT_SPEED else -10.0, rand_range(0.92, 1.08))
             if spd >= SPRINT_SPEED:
                 Juice.dust(get_tree().current_scene, global_transform.origin, 3, 0.7)
             step_t = 0.27
@@ -558,7 +595,18 @@ func _body_and_camera(delta: float, moving: bool, sprinting: bool) -> void:
     land_dip += land_vel * delta
     var bob_y: float = sin(bob_t * 2.0) * 0.035 * bob_amt
     var bob_x: float = cos(bob_t) * 0.025 * bob_amt
-    arm.translation = Vector3(0.55 + bob_x, 1.85 + bob_y + land_dip * 0.2, 0.0)
+    # mira (botão direito): a câmera vai para os olhos do personagem
+    var want_ads: bool = aim_held and armed and not (sprinting and moving)
+    ads = move_toward(ads, 1.0 if want_ads else 0.0, delta * 6.5)
+    var at: float = ads * ads * (3.0 - 2.0 * ads)
+    if ads > 0.02:
+        aim_t = 0.7
+    if chr != null and chr.rig != null:
+        chr.rig.ads_k = ads
+        chr.rig.aim_pitch = pitch + cam_kick
+    var third := Vector3(0.55 + bob_x, 1.85 + bob_y + land_dip * 0.2, 0.0)
+    arm.translation = third.linear_interpolate(EYE_POS + Vector3(bob_x, bob_y, 0.0) * 0.25, at)
+    arm.spring_length = lerp(4.2, 0.05, at)
     var side: float = clamp(lv.x / SPRINT_SPEED, -1.0, 1.0)
     cam_roll = lerp(cam_roll, -side * 0.028 + clamp(-turn * 0.004, -0.02, 0.02), min(delta * 6.0, 1.0))
     cam.rotation.z = cam_roll + cos(bob_t) * 0.004 * bob_amt
@@ -566,6 +614,9 @@ func _body_and_camera(delta: float, moving: bool, sprinting: bool) -> void:
     var fov_t: float = 70.0
     if sprinting and moving and floor_now:
         fov_t = 77.0
+    fov_t = lerp(fov_t, ADS_FOV, at)
+    if at > 0.0 and scope_kind() != "" and not scope_pip():
+        fov_t = lerp(ADS_FOV, scope_fov(), at)
     cam_fov = lerp(cam_fov, fov_t, min(delta * 5.0, 1.0))
     cam.fov = cam_fov + fov_punch
 
@@ -609,7 +660,7 @@ func shoot() -> void:
     var bas: Basis = cam.global_transform.basis
     var base_dir: Vector3 = -bas.z
     var pellets: int = int(wdata["pellets"])
-    var spread: float = float(wdata["spread"])
+    var spread: float = float(wdata["spread"]) * lerp(1.0, 0.35, ads)
     var rng_: float = float(wdata["range"])
     var muzzle: Vector3 = global_transform.xform(MUZZLE_MODEL)
     if chr != null and chr.rig != null:
@@ -637,6 +688,8 @@ func shoot() -> void:
                 Juice.hit_body(get_tree().current_scene, end, dir)
             else:
                 Juice.impact(get_tree().current_scene, end, hit["normal"])
+                if i == 0 and randf() < 0.4:
+                    get_tree().current_scene.snd("ricochet", end, -9.0, rand_range(0.9, 1.25))
         if i < 3:
             FX.tracer(get_tree().current_scene, muzzle, end, wdata["tracer"])
     if did_hit:
@@ -792,6 +845,7 @@ func _make_canopy() -> void:
     dome.material_override = cmat
     dome.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
     canopy.add_child(dome)
+    OutlineLib.apply_tree(dome)          # contorno fino na cúpula do paraquedas
     var lmat = FX.make_mat(Color(0.9, 0.9, 0.9), true)
     var base := Vector3(0, 1.5, 0)
     for k in range(4):

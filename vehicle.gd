@@ -1,5 +1,6 @@
 extends KinematicBody
 const Juice = preload("res://juice.gd")
+const OutlineLib = preload("res://outline.gd")
 # Carro dirigível (movimento arcade, leve para PCs fracos).
 # Frente do carro = -Z (padrão do Godot). Se existir res://car.glb ele é usado no lugar do carro simples.
 
@@ -52,6 +53,7 @@ func _ready() -> void:
     var col: Color = COLORS[randi() % COLORS.size()]
     if not _load_model():
         _build_simple(col)
+    OutlineLib.apply_tree(body_vis)      # contorno fino no carro
 
 
 func _load_model() -> bool:

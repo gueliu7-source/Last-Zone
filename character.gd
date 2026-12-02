@@ -4,7 +4,7 @@ extends Spatial
 
 const CEL_SHADER = preload("res://cel.shader")
 const AnimExtra = preload("res://anim_extra.gd")
-const OUTLINE_SHADER = preload("res://outline.shader")
+const OutlineLib = preload("res://outline.gd")
 
 const ALIASES = {
     "idle": ["idle", "Idle", "IDLE", "stand", "Stand"],
@@ -82,9 +82,7 @@ func _style(node: Node, outline_width: float) -> void:
                 cel.set_shader_param("tint", orig.albedo_color)
                 if orig.albedo_texture != null:
                     cel.set_shader_param("albedo_tex", orig.albedo_texture)
-            var ol := ShaderMaterial.new()
-            ol.shader = OUTLINE_SHADER
-            ol.set_shader_param("width", outline_width)
+            var ol = OutlineLib.skin_mat()      # contorno fino compartilhado (largura em pixels)
             cel.next_pass = ol
             outlines.append([cel, ol])
             node.set_surface_material(i, cel)

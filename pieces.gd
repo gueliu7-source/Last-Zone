@@ -3,6 +3,7 @@ extends Reference
 # Layout = lista de [id, x, y, z, giro_em_graus]. Sem arquivo de layout vale o mapa original.
 
 const PData = preload("res://pecas_data.gd")
+const OutlineLib = preload("res://outline.gd")
 const LAYOUT_NAME = "mapa_layout.json"
 # true = o mapa começa VAZIO (só o chão). Sem mapa_layout.json não existe nenhuma construção, árvore, estrada ou mato.
 const EMPTY_BASE = true
@@ -28,7 +29,8 @@ func load_glb() -> bool:
             if nm == "FIXO":
                 fixed_mesh = c.mesh
             elif PData.PIECES.has(nm):
-                tpl[nm] = c.mesh
+                var pm = OutlineLib.prepare_mesh(c.mesh)      # UV2 com a normal suavizada (contorno sem buracos nos cantos)
+                tpl[nm] = pm if pm != null else c.mesh
     root.free()
     ok = fixed_mesh != null and tpl.size() > 0
     return ok

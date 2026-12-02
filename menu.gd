@@ -70,7 +70,7 @@ func _ready() -> void:
     lbl_err.margin_bottom = -8
 
     # avisa já na abertura se algum arquivo do jogo não carregou
-    var bad: Array = _bad_scripts(["res://pecas_data.gd", "res://pieces.gd", "res://mapa_editor.gd", "res://main.gd"])
+    var bad: Array = _bad_scripts(["res://outline.gd", "res://pecas_data.gd", "res://pieces.gd", "res://mapa_editor.gd", "res://main.gd"])
     if bad.size() > 0:
         _show_error("Estes arquivos têm erro e não carregam: " + ", ".join(PoolStringArray(bad)))
 
@@ -124,7 +124,7 @@ func _show_error(head: String) -> void:
 func _go(editor: bool) -> void:
     var need := ["res://main.gd"]
     if editor:
-        need = ["res://pecas_data.gd", "res://pieces.gd", "res://mapa_editor.gd", "res://main.gd"]
+        need = ["res://outline.gd", "res://pecas_data.gd", "res://pieces.gd", "res://mapa_editor.gd", "res://main.gd"]
     var bad: Array = _bad_scripts(need)
     if bad.size() > 0:
         _show_error("NÃO deu para abrir (erro em: " + ", ".join(PoolStringArray(bad)) + "). Texto copiado — cole no chat.")
