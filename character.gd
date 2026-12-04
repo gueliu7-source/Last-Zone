@@ -189,11 +189,11 @@ func play(action: String) -> void:
     var n: String = _resolve(action)
     if n == "":
         return
-    if action == "idle" or action == "run" or action == "sprint" or action == "fall":
+    if action == "idle" or action == "run" or action == "sprint" or action == "fall" or action == "skydive":
         anim.get_animation(n).loop = true
     var blend := 0.15
     if action == "jump": blend = 0.06
-    elif action == "fall": blend = 0.2
+    elif action == "fall" or action == "skydive": blend = 0.25
     elif action == "sprint": blend = 0.12
     anim.play(n, blend)
     current = action

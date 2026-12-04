@@ -4,16 +4,16 @@ extends Spatial
 const WAIT_TIME := 25.0
 const SHRINK_TIME := 20.0
 
-var radii: Array = [150.0, 105.0, 68.0, 40.0, 18.0, 5.0]
+var radii: Array = [176.0, 118.0, 74.0, 42.0, 19.0, 5.0]   # a 1ª fase cobre a ilha inteira (raio máx ~168)
 
 var center := Vector3.ZERO
-var radius: float = 150.0
+var radius: float = 176.0
 var phase := 0
 var timer: float = 25.0
 var shrinking := false
 
-var from_radius: float = 150.0
-var to_radius: float = 150.0
+var from_radius: float = 176.0
+var to_radius: float = 176.0
 var from_center := Vector3.ZERO
 var to_center := Vector3.ZERO
 

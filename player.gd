@@ -1072,7 +1072,7 @@ func _air(delta: float) -> void:
 
     shake = max(shake - delta * 2.2, 0.0)
     if chr != null:
-        chr.play("idle")
+        chr.play("skydive" if mode == "fall" else "idle")
         if mode == "chute":
             chute_t += delta
             var sw: float = sin(air_t * 1.5) * 0.07 + clamp(-velocity.x * 0.01, -0.08, 0.08)

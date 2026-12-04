@@ -1124,7 +1124,7 @@ func _update_hud(captured: bool) -> void:
         if captured:
             lbl_center.text = ""
         else:
-            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 espaços de arma (só cabem 3; F troca quando cheio)  •  Botão direito: mirar  •  Roda do mouse troca  •  4/5/6 usa item  •  7/8/9 solta item\nMunição só funciona se você carregar a arma dela!  •  Q troca granada  •  segure G para mirar e solte para jogar  •  Fique dentro da zona segura!"
+            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar\nE entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição\nFacho azul = arma\n1/2/3 espaços de arma (só cabem 3; F troca quando cheio)\nBotão direito: mirar  •  Roda do mouse troca\n4/5/6 usa item  •  7/8/9 solta item\nMunição só funciona se você carregar a arma dela!\nQ troca granada  •  segure G para mirar e soltar\nFique dentro da zona segura!"
 
 
 func _char_menu() -> String:

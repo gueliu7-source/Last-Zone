@@ -177,6 +177,10 @@ static func _build(player: AnimationPlayer) -> Dictionary:
     var fall_a := _merge(_legs(-14, 30, 8, 24), {"Hips": Vector3(5, 0, 0), "Spine": Vector3(2, 0, 0), "Head": Vector3(-6, 0, 0)})
     var fall_b := _merge(_legs(-8, 22, 12, 34), {"Hips": Vector3(6, 0, 2), "Spine": Vector3(3, 0, 0), "Head": Vector3(-7, 0, 0)})
     out["fall"] = _pose_anim(idle, 0.7, [[0.0, fall_a, 0.0], [0.35, fall_b, 0.012], [0.7, fall_a, 0.0]], true, ax)
+    var sky_arms := {"UpperArm_L": Vector3(0, 40, 0), "UpperArm_R": Vector3(0, -40, 0), "LowerArm_L": Vector3(0, 0, 80), "LowerArm_R": Vector3(0, 0, -80)}
+    var sky_a := _merge(sky_arms, _merge(_legs(-12, 26, -8, 22, {"UpperLeg_L": Vector3(-12, 0, 9), "UpperLeg_R": Vector3(-8, 0, -9)}), {"Spine": Vector3(-6, 0, 0), "Chest": Vector3(-8, 0, 0), "Head": Vector3(-18, 0, 0)}))
+    var sky_b := _merge(sky_a, {"UpperArm_L": Vector3(0, 36, 3), "UpperArm_R": Vector3(0, -36, -3), "Head": Vector3(-20, 3, 0), "UpperLeg_L": Vector3(-8, 0, 11), "UpperLeg_R": Vector3(-14, 0, -7)})
+    out["skydive"] = _pose_anim(idle, 1.6, [[0.0, sky_a, 0.0], [0.8, sky_b, 0.01], [1.6, sky_a, 0.0]], true, ax)
     var deep := _merge(_legs(-50, 98, -46, 94), {"Hips": Vector3(22, 0, 0), "Spine": Vector3(10, 0, 0), "Head": Vector3(-16, 0, 0)})
     var rise := _merge(_legs(-22, 44, -22, 44), {"Hips": Vector3(10, 0, 0), "Spine": Vector3(3, 0, 0), "Head": Vector3(-8, 0, 0)})
     out["land"] = _pose_anim(idle, 0.38, [[0.0, tuck, 0.0], [0.08, deep, -0.24], [0.22, rise, -0.08], [0.38, {}, 0.0]], false, ax)

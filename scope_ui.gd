@@ -17,6 +17,7 @@ var radius := 150.0
 var scope_type := ""
 var zoom_txt := "2"
 var was_active := false
+var hid_chr := false
 
 
 func setup(m) -> void:
@@ -89,6 +90,14 @@ func _process(_d: float) -> void:
     scope_type = p.scope_kind()
     active = p.ads > 0.03 and scope_type != ""
     visible = active
+    var hide_me: bool = active and not p.scope_pip() and p.ads > 0.6
+    if hide_me and not hid_chr and p.chr != null:
+        p.chr.visible = false          # no zoom da tela inteira o corpo/arma do jogador aparecem enormes e escuros
+        hid_chr = true
+    elif not hide_me and hid_chr:
+        if p.chr != null:
+            p.chr.visible = true
+        hid_chr = false
     if not active:
         was_active = false
         vp.render_target_update_mode = Viewport.UPDATE_DISABLED
@@ -113,6 +122,6 @@ func _process(_d: float) -> void:
     mat.set_shader_param("center", center)
     mat.set_shader_param("radius", radius)
     mat.set_shader_param("use_tex", 1.0 if pip else 0.0)
-    mat.set_shader_param("outside_a", 0.0 if pip else 0.93 * e)
+    mat.set_shader_param("outside_a", 0.0 if pip else 0.42 * e)
     housing.update()
     reticle.update()

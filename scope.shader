@@ -24,7 +24,7 @@ void fragment() {
             c += vec3(0.07, 0.09, 0.11) * glint;
             col = vec4(c, 1.0);
         } else {
-            col = vec4(0.0, 0.0, 0.0, v * 0.5);
+            col = vec4(0.0, 0.0, 0.0, v * 0.3);
         }
     } else if (d < radius + ring_w) {
         float u = (d - radius) / ring_w;
