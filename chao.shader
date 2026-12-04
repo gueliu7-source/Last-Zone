@@ -4,7 +4,8 @@ render_mode cull_disabled;
 uniform sampler2D tex : hint_albedo;
 uniform vec4 tint : hint_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float tile_size = 4.0;
-uniform bool use_uv = false;     // estradas usam o UV da malha; o chão usa coordenadas do mundo
+uniform bool use_uv = false;
+uniform float rich = 0.0;        // ultra: camadas extras de textura (quebra a repetição, dá grão fino)     // estradas usam o UV da malha; o chão usa coordenadas do mundo
 
 varying vec2 wuv;
 varying vec2 wxz2;
@@ -25,7 +26,13 @@ void vertex() {
 
 void fragment() {
     vec2 uv = use_uv ? UV : wuv;
-    ALBEDO = texture(tex, uv).rgb * tint.rgb * (use_uv ? 1.0 : macro(wxz2));
+    vec3 base = texture(tex, uv).rgb;
+    if (rich > 0.5) {
+        vec3 d2 = texture(tex, uv * 0.29 + vec2(0.37, 0.11)).rgb;
+        float fine = texture(tex, uv * 3.7).g;
+        base = mix(base, base * d2 * 1.9, 0.5) * (0.82 + 0.36 * fine);
+    }
+    ALBEDO = base * tint.rgb * (use_uv ? 1.0 : macro(wxz2));
     ROUGHNESS = 1.0;
     METALLIC = 0.0;
     SPECULAR = 0.0;

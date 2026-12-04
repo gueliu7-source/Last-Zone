@@ -5,7 +5,6 @@ signal died
 signal landed
 
 const FX = preload("res://fx.gd")
-const OutlineLib = preload("res://outline.gd")
 const CharacterScript = preload("res://character.gd")
 const Weapons = preload("res://weapons.gd")
 const Juice = preload("res://juice.gd")
@@ -13,7 +12,7 @@ const Juice = preload("res://juice.gd")
 # Ajustes do modelo 3D (mude aqui se o modelo da outra IA vier torto ou do tamanho errado)
 const MODEL_HEIGHT := 1.75     # altura do personagem em metros
 const MODEL_YAW := 180.0       # 180 = modelo olhando para +Z (padrão glTF); use 0 se ele ficar de costas
-const OUTLINE_WIDTH := 0.02    # espessura do contorno preto (metros)
+const OUTLINE_WIDTH := 0.02    # (não usado: o shader agora tem espessura fixa de ~1 px)
 const GUN_POS_MODEL := Vector3(-0.06, 1.23, -0.30)   # arma entre as mãos do modelo Kael (espaço do jogador)
 const MUZZLE_MODEL := Vector3(-0.06, 1.23, -0.68)    # ponta do cano (de onde sai o rastro da bala)
 
@@ -45,7 +44,9 @@ var wid := "rifle"
 var burst_left := 0
 var wdata := {}
 var armed := false          # começa sem arma: precisa achar uma
-var owned := {}             # armas que o jogador já pegou
+var owned := {}             # armas que o jogador carrega (no máximo WEAPON_SLOTS)
+const WEAPON_SLOTS := 3
+var wslots := ["", "", ""]   # espaços de arma (teclas 1/2/3)
 var wstate := {}            # munição guardada de cada arma: id -> [carregador, reserva]
 var trigger_prev := false
 var cam_kick := 0.0
@@ -77,6 +78,16 @@ var jump_t2 := 0.0
 var chute_t := 99.0
 var wind = null
 var shake := 0.0
+const Grenade = preload("res://grenade.gd")
+var gren := {"frag": 0, "fire": 0, "ice": 0, "smoke": 0, "flash": 0}
+var gren_sel := "frag"
+var gren_aim := false
+var gren_cd := 0.0
+var gren_line = null
+var gren_mark = null
+var slow_t := 0.0
+var blind_t := 0.0
+var blind_max := 1.0
 const USE_TIME := 1.4
 const STACK_MAX := {"health": 3, "ammo": 2}
 var body_yaw := 0.0     # para onde o corpo olha (a câmera é independente, como no Free Fire)
@@ -186,15 +197,30 @@ func _input(event: InputEvent) -> void:
             jump_out()
         elif mode == "fall" and air_t > 1.0:
             open_chute()
+    if event is InputEventKey and not event.echo and mode == "ground":
+        if event.scancode == KEY_G:
+            if event.pressed:
+                if gren_total() > 0 and gren_cd <= 0.0 and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+                    if gren[gren_sel] <= 0:
+                        gren_cycle()
+                    gren_aim = true
+            elif gren_aim:
+                gren_aim = false
+                throw_grenade()
+        elif event.scancode == KEY_Q and event.pressed:
+            gren_cycle()
     if event is InputEventKey and event.pressed and not event.echo and mode == "ground":
         var m = get_tree().current_scene
         if "started" in m and m.started:
             if event.scancode == KEY_1:
-                select_class("pistol")
+                select_slot(0)
             elif event.scancode == KEY_2:
-                select_class("rifle")
+                select_slot(1)
             elif event.scancode == KEY_3:
-                select_class("shotgun")
+                select_slot(2)
+            elif event.scancode == KEY_F:
+                if m.has_method("try_swap"):
+                    m.try_swap()
             elif event.scancode >= KEY_4 and event.scancode <= KEY_6:
                 use_slot(event.scancode - KEY_4)
             elif event.scancode >= KEY_7 and event.scancode <= KEY_9:
@@ -239,6 +265,7 @@ func _physics_process(delta: float) -> void:
 
     fire_cd = max(fire_cd - delta, 0.0)
     _update_use(delta)
+    _gren_update(delta)
 
     cam_kick = lerp(cam_kick, 0.0, min(delta * 9.0, 1.0))
     arm.rotation.x = pitch + cam_kick
@@ -290,6 +317,8 @@ func _physics_process(delta: float) -> void:
     if Input.is_key_pressed(KEY_SHIFT) and ads < 0.3:
         spd = SPRINT_SPEED
     spd *= lerp(1.0, 0.62, ads)
+    if slow_t > 0.0:
+        spd *= 0.35
     velocity.x = dir.x * spd
     velocity.z = dir.z * spd
     velocity = move_and_slide(velocity, Vector3.UP, true)
@@ -439,18 +468,58 @@ func cycle_weapon(dir: int) -> void:
     if owned.size() < 1:
         return
     var list := []
-    for id in Weapons.LIST:
-        if owned.has(id):
+    for id in wslots:
+        if id != "":
             list.append(id)
+    if list.empty():
+        return
     var i: int = list.find(wid) if armed else -1
     i = (i + dir + list.size()) % list.size()
     select_weapon(list[i])
+
+
+func select_slot(i: int) -> void:
+    if i >= 0 and i < WEAPON_SLOTS and wslots[i] != "":
+        select_weapon(wslots[i])
+
+
+func free_wslot() -> int:
+    for i in range(WEAPON_SLOTS):
+        if wslots[i] == "":
+            return i
+    return -1
+
+
+# troca a arma "old" (que está nos espaços) pela nova; a velha vai para o chão
+func swap_weapon(old: String, new_id: String) -> void:
+    var i: int = wslots.find(old)
+    if i < 0:
+        i = 0
+        old = wslots[0]
+    var m = get_tree().current_scene
+    if old != "" and m.has_method("drop_item"):
+        m.drop_item("weapon", old, 1, global_transform.origin + Vector3(0, 0.05, 0))
+    if old != "":
+        owned.erase(old)
+        wstate[old] = [0, 0]
+    if armed and wid == old:
+        armed = false
+        ammo = 0
+        reserve = 0
+    wslots[i] = new_id
+    give_weapon(new_id)
+    select_weapon(new_id)
 
 
 # Pegou uma arma no chão (primeira arma: já empunha)
 func give_weapon(id: String) -> void:
     var d: Dictionary = Weapons.get_data(id)
     var had: bool = owned.has(id)
+    if not had:
+        var fs: int = free_wslot()
+        if fs < 0:
+            return              # sem espaço (o main oferece a troca com F)
+        wslots[fs] = id
     owned[id] = true
     if armed and id == wid:
         reserve += int(d["mag"])
@@ -499,6 +568,10 @@ func use_slot(i: int) -> void:
         use_t = USE_TIME
         _snd("pickup", null, -8.0, 0.8)
     else:
+        if not owned.has(str(sl["wid"])):
+            if m.has_method("_toast"):
+                m._toast("SÓ USA ESSA MUNIÇÃO COM A ARMA: %s" % str(Weapons.get_data(str(sl["wid"]))["name"]))
+            return
         var amt: int = int(m.Items.AMMO_AMOUNT[sl["wid"]])
         add_ammo_for(str(sl["wid"]), amt)
         sl["n"] -= 1
@@ -726,6 +799,112 @@ func take_damage(amount: float, _by = null) -> void:
         emit_signal("died")
 
 
+func apply_status(kind: String, dur: float) -> void:
+    if kind == "slow":
+        slow_t = max(slow_t, dur)
+    elif kind == "blind":
+        blind_t = max(blind_t, dur)
+        blind_max = max(blind_t, 0.5)
+
+
+func gren_total() -> int:
+    var n := 0
+    for k in gren:
+        n += int(gren[k])
+    return n
+
+
+func gren_add(gtype: String) -> bool:
+    if int(gren[gtype]) >= Grenade.MAX_CARRY:
+        return false
+    gren[gtype] = int(gren[gtype]) + 1
+    if gren_total() == 1:
+        gren_sel = gtype
+    return true
+
+
+func gren_cycle() -> void:
+    var i: int = Grenade.TYPES.find(gren_sel)
+    for k in range(1, Grenade.TYPES.size() + 1):
+        var t: String = Grenade.TYPES[(i + k) % Grenade.TYPES.size()]
+        if int(gren[t]) > 0:
+            gren_sel = t
+            return
+
+
+func _gren_origin() -> Vector3:
+    var fwd: Vector3 = -cam.global_transform.basis.z
+    var flat := Vector3(fwd.x, 0, fwd.z).normalized()
+    return global_transform.origin + Vector3(0, 1.55, 0) + flat * 0.5
+
+
+func _gren_velocity(origin: Vector3) -> Vector3:
+    var from: Vector3 = cam.global_transform.origin
+    var dirv: Vector3 = -cam.global_transform.basis.z
+    var hit: Dictionary = get_world().direct_space_state.intersect_ray(from + dirv * 0.8, from + dirv * 55.0, [self])
+    var aim: Vector3 = from + dirv * 55.0
+    if not hit.empty():
+        aim = hit["position"]
+    return Grenade.aim_velocity(origin, aim, Grenade.THROW_SPEED)
+
+
+func throw_grenade() -> void:
+    if gren_cd > 0.0 or int(gren.get(gren_sel, 0)) <= 0 or not alive:
+        return
+    var o: Vector3 = _gren_origin()
+    Grenade.spawn(get_tree().current_scene, gren_sel, o, _gren_velocity(o), self)
+    gren[gren_sel] = int(gren[gren_sel]) - 1
+    gren_cd = 0.8
+    _snd("gren_throw", null, -4.0)
+    if int(gren[gren_sel]) <= 0:
+        gren_cycle()
+
+
+func _gren_update(delta: float) -> void:
+    gren_cd = max(gren_cd - delta, 0.0)
+    slow_t = max(slow_t - delta, 0.0)
+    blind_t = max(blind_t - delta, 0.0)
+    if gren_aim and (gren_total() <= 0 or Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED):
+        gren_aim = false
+    if gren_line == null:
+        gren_line = ImmediateGeometry.new()
+        var lm := SpatialMaterial.new()
+        lm.flags_unshaded = true
+        lm.flags_transparent = true
+        lm.albedo_color = Color(1, 1, 1, 0.8)
+        gren_line.material_override = lm
+        gren_line.set_as_toplevel(true)
+        gren_line.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+        add_child(gren_line)
+        gren_mark = MeshInstance.new()
+        var sm := SphereMesh.new()
+        sm.radius = 0.3
+        sm.height = 0.1
+        sm.radial_segments = 10
+        sm.rings = 2
+        gren_mark.mesh = sm
+        var mm := SpatialMaterial.new()
+        mm.flags_unshaded = true
+        mm.flags_transparent = true
+        mm.albedo_color = Color(1, 0.9, 0.3, 0.7)
+        gren_mark.material_override = mm
+        gren_mark.set_as_toplevel(true)
+        gren_mark.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+        add_child(gren_mark)
+    gren_line.clear()
+    gren_mark.visible = false
+    if not gren_aim:
+        return
+    var o: Vector3 = _gren_origin()
+    var pts: Array = Grenade.trajectory(get_world().direct_space_state, o, _gren_velocity(o), [self])
+    gren_line.begin(Mesh.PRIMITIVE_LINE_STRIP)
+    for p in pts:
+        gren_line.add_vertex(p)
+    gren_line.end()
+    gren_mark.visible = true
+    gren_mark.translation = pts[pts.size() - 1] + Vector3(0, 0.05, 0)
+
+
 func heal(amount: float) -> void:
     health = min(health + amount, 100.0)
 
@@ -845,7 +1024,6 @@ func _make_canopy() -> void:
     dome.material_override = cmat
     dome.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
     canopy.add_child(dome)
-    OutlineLib.apply_tree(dome)          # contorno fino na cúpula do paraquedas
     var lmat = FX.make_mat(Color(0.9, 0.9, 0.9), true)
     var base := Vector3(0, 1.5, 0)
     for k in range(4):

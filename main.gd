@@ -3,7 +3,6 @@ extends Spatial
 # Tudo é feito para rodar leve em PCs fracos (GLES2, sem sombras, 960x540).
 
 const PlayerScript = preload("res://player.gd")
-const OutlineLib = preload("res://outline.gd")
 const BotScript = preload("res://bot.gd")
 const ZoneScript = preload("res://zone.gd")
 const StormFx = preload("res://storm_fx.gd")
@@ -33,6 +32,9 @@ const SETTINGS_FILE := "user://settings.cfg"
 const WEAPON_ITEMS := 66
 const MEDKIT_ITEMS := 56
 const AMMO_ITEMS := 84
+const GRENADE_ITEMS := 40
+const Grenade = preload("res://grenade.gd")
+const SfxGren = preload("res://sfx_gren.gd")
 
 var rng := RandomNumberGenerator.new()
 var player
@@ -42,6 +44,8 @@ var scope_ui
 var ambience
 var env
 var bots: Array = []
+var fog_vis := 110.0         # além disso o personagem some (fica 100% na névoa)
+var outl = null              # outline_mgr: contorno em tudo
 var lod_nodes: Array = []     # [MeshInstance, é_detalhado, centro_xz] — troca detalhe por distância
 var lod_t := 0.0
 var pickups: Array = []
@@ -87,8 +91,20 @@ var game_over := false
 
 var sun_light: DirectionalLight = null
 var vignette: ColorRect = null
+var swap_cand = null
+var swap_t := 0.0
+var alive_flash_t := 0.0
+var frost_rect: ColorRect = null
+var blind_rect: ColorRect = null
 var hurt_t := 0.0
 var hit_t := 0.0
+var gfx := 2                # escolha do menu: 0 muito baixo · 1 baixo · 2 alto (padrão) · 3 ultra
+var ultra := false
+var auto_q := true          # só o modo "alto" cai sozinho para o leve se o FPS ficar baixo
+var ultra_fx = null
+var water_mat = null
+var water_node = null
+var tree_mat = null
 var quality := 0            # 0 = normal, 1 = leve (cai de 50 fps), 2 = muito leve (cai de 30 fps)
 var lod_radius := 62.0
 var fps_timer := -4.0
@@ -137,6 +153,8 @@ func _ready() -> void:
     var cf := ConfigFile.new()
     if cf.load(SETTINGS_FILE) == OK:
         char_idx = int(clamp(int(cf.get_value("game", "char", 0)), 0, CHARS.size() - 1))
+        gfx = int(clamp(int(cf.get_value("game", "gfx", 2)), 0, 3))
+    _gfx_to_quality()
     player = PlayerScript.new()
     player.model_path = CHARS[char_idx][1]
     add_child(player)
@@ -160,6 +178,7 @@ func _ready() -> void:
         add_child(b)
         b.connect("bot_died", self, "_on_bot_died")
         bots.append(b)
+        b.give_random_grenades()
         # cada bot salta do avião num momento diferente (e longe de onde o jogador pula)
         b.set_persona(personas[i % personas.size()])
         b.start_in_plane(0.8 + (float(i) + rng.randf()) / float(BOT_COUNT) * 12.0)
@@ -167,6 +186,7 @@ func _ready() -> void:
 
     if not (pieces_ok and pieces_h.EMPTY_BASE):
         _spawn_cars()
+    _apply_gfx()
     _build_hud()
     _start_flight()
 
@@ -223,7 +243,11 @@ func _build_island() -> void:
     water.mesh = pm
     water.translation = Vector3(0, 0.0, 0)
     var wmat := FX.make_mat(Color(0.18, 0.52, 0.78))
+    water_mat = ShaderMaterial.new()
+    water_mat.shader = load("res://water.shader")
     water.material_override = wmat
+    water.set_meta("flat_mat", wmat)
+    water_node = water
     water.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
     add_child(water)
 
@@ -273,10 +297,6 @@ func _build_island() -> void:
             else:
                 pmat.set_shader_param("strength", 0.0)
             island_mat_ref = pmat
-        # contorno preto fino nas peças (prédios, árvores, caixas...): 2ª passada do material das peças
-        if island_mat_ref == island_mat:
-            island_mat_ref = island_mat.duplicate()
-        island_mat_ref.next_pass = OutlineLib.mesh_mat()
         _style_island(root, island_mat, grass_mat)
         if pieces_ok:
             _add_pieces(island_mat_ref)
@@ -418,17 +438,29 @@ func _add_pieces(mat: Material) -> void:
     if not pieces_h.EMPTY_BASE:
         var fx := MeshInstance.new()
         fx.mesh = pieces_h.fixed_mesh
-        var fm = mat.duplicate()
-        fm.next_pass = null          # estradas/chão não levam contorno
-        fx.material_override = fm
+        fx.material_override = mat
         fx.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
         add_child(fx)
     if editing:
         return      # no editor, o próprio editor monta as peças
     for it in pieces_h.load_layout():
-        var inst = pieces_h.make_instance(it[0], Vector3(it[1], it[2], it[3]), it[4], mat, true)
+        var is_tree: bool = pieces_h.kind_of(str(it[0])) == 7
+        var inst = pieces_h.make_instance(it[0], Vector3(it[1], it[2], it[3]), it[4], _tree_material(mat) if is_tree else mat, true)
+        if is_tree:
+            inst.set_meta("tree", true)
         add_child(inst)
         piece_nodes.append(inst)
+        _outl(inst)
+
+
+func _tree_material(mat):
+    if not (mat is ShaderMaterial):
+        return mat
+    if tree_mat == null:
+        tree_mat = mat.duplicate()
+        tree_mat.set_shader_param("wind", 1.0 if gfx >= 2 else 0.0)
+        tree_mat.set_shader_param("rich", 1.0 if ultra else 0.0)
+    return tree_mat
 
 
 # pontos de cobertura dos bots (prédios/caixas grandes), levando em conta onde cada peça está agora
@@ -499,12 +531,23 @@ func _style_island(node: Node, mat: Material, gmat: Material) -> void:
         _style_island(c, mat, gmat)
 
 
+func _outl(n: Node) -> void:
+    if outl == null:
+        outl = load("res://outline_mgr.gd").new()
+        add_child(outl)
+        outl.set_wind(1.0 if gfx >= 2 else 0.0, 1.0 if ultra else 0.0)
+    if outl.cam == null and player != null:
+        outl.cam = player.cam
+    outl.add_tree(n)
+
+
 func _spawn_cars() -> void:
     for c in MapData.CARS:
         var v = VehicleScript.new()
         v.translation = Vector3(c[0], c[1], c[2])
         v.rotation.y = c[3]
         add_child(v)
+        _outl(v)
 
 
 func _nearest_car(maxd: float):
@@ -606,11 +649,12 @@ func _build_loot() -> void:
 
 
 func _spawn_pickups(spots: Array) -> void:
-    var total: int = WEAPON_ITEMS + MEDKIT_ITEMS + AMMO_ITEMS
+    var total: int = WEAPON_ITEMS + MEDKIT_ITEMS + AMMO_ITEMS + GRENADE_ITEMS
     var k: float = min(1.0, float(spots.size()) / float(total))
     var nw: int = int(WEAPON_ITEMS * k)
     var nm: int = int(MEDKIT_ITEMS * k)
     var na: int = int(AMMO_ITEMS * k)
+    var ng: int = int(GRENADE_ITEMS * k)
     var kinds: Array = []
     var wlist: Array = ["pistol", "rifle", "smg", "ak", "shotgun", "mpistol", "revolver", "burst", "dmr", "pistol", "rifle",
         "lmg", "deagle", "autosg", "sniper", "doublesg", "shotgun", "smg", "ak", "mpistol", "revolver", "rifle", "pistol", "burst"]
@@ -620,6 +664,8 @@ func _spawn_pickups(spots: Array) -> void:
         kinds.append(["health", ""])
     for i in range(na):
         kinds.append(["ammo", wlist[i % wlist.size()]])
+    for i in range(ng):
+        kinds.append(["grenade", Grenade.TYPES[i % Grenade.TYPES.size()]])
     kinds.shuffle()
     for i in range(min(kinds.size(), spots.size())):
         var node: Spatial = Items.make(kinds[i][0], kinds[i][1], item_cache)
@@ -627,6 +673,7 @@ func _spawn_pickups(spots: Array) -> void:
         node.translation = p
         node.rotation.y = rng.randf() * TAU
         add_child(node)
+        _outl(node)
         pickups.append({"node": node, "kind": kinds[i][0], "wid": kinds[i][1], "y0": p.y, "ph": rng.randf() * TAU})
 
 
@@ -658,6 +705,24 @@ func _toast(text: String) -> void:
 
 
 # Soltar um item no chão (do inventário)
+func try_swap() -> void:
+    var p = swap_cand
+    if p == null or not pickups.has(p) or not is_instance_valid(p["node"]):
+        return
+    if p["node"].translation.distance_to(player.translation) > 2.2:
+        return
+    var held: String = player.wid if player.armed else str(player.wslots[0])
+    var nid: String = str(p["wid"])
+    var node = p["node"]
+    pickups.erase(p)
+    pick_near.erase(p)
+    node.queue_free()
+    swap_cand = null
+    player.swap_weapon(held, nid)
+    snd("pickup", null, -4.0)
+    _toast("TROCOU: %s" % str(Weapons.get_data(nid)["name"]))
+
+
 func drop_item(kind: String, wid_: String, n: int, pos: Vector3) -> void:
     var node: Spatial = Items.make(kind, wid_, item_cache)
     var fwd: Vector3 = -player.global_transform.basis.z
@@ -666,6 +731,7 @@ func drop_item(kind: String, wid_: String, n: int, pos: Vector3) -> void:
         p = pos
     node.translation = p
     add_child(node)
+    _outl(node)
     pickups.append({"node": node, "kind": kind, "wid": wid_, "y0": p.y, "ph": rng.randf() * TAU, "n": n, "block": OS.get_ticks_msec() + 2500})
     pick_t = 0.0
     _toast("ITEM SOLTO")
@@ -676,9 +742,23 @@ func _player_collect(p: Dictionary) -> bool:
     var wi: String = str(p["wid"])
     match str(p["kind"]):
         "weapon":
+            if not player.owned.has(wi) and player.free_wslot() < 0:
+                swap_cand = p
+                swap_t = 0.3
+                if toast_t <= 0.0:
+                    var held: String = player.wid if player.armed else str(player.wslots[0])
+                    _toast("ESPAÇOS CHEIOS — F: trocar %s por %s" % [str(Weapons.get_data(held)["name"]), str(Weapons.get_data(wi)["name"])])
+                return false
             player.give_weapon(wi)
             _toast("PEGOU: %s" % str(Weapons.get_data(wi)["name"]))
             return true
+        "grenade":
+            if player.gren_add(wi):
+                _toast("PEGOU: GRANADA DE %s  (Q troca • segure G e solte)" % str(Grenade.NAMES[wi]))
+                return true
+            if toast_t <= 0.0:
+                _toast("JÁ TEM %d GRANADAS DE %s" % [Grenade.MAX_CARRY, str(Grenade.NAMES[wi])])
+            return false
         _:
             var want: int = int(p.get("n", 1))
             var got: int = player.slot_add(str(p["kind"]), wi, want)
@@ -707,6 +787,7 @@ func surface_at(p: Vector3) -> String:
 
 func _setup_audio() -> void:
     sfx_bank = Sfx.build_all()
+    SfxGren.build(sfx_bank)
     loop_wind = AudioStreamPlayer.new()
     loop_wind.stream = sfx_bank["wind"]
     loop_wind.volume_db = -60.0
@@ -793,7 +874,6 @@ func _make_plane() -> Spatial:
         mi.material_override = pt[2]
         mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
         root.add_child(mi)
-    OutlineLib.apply_tree(root)
     return root
 
 
@@ -944,6 +1024,16 @@ func _build_hud() -> void:
     vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
     hud.add_child(vignette)
     hud.move_child(vignette, 0)
+    frost_rect = ColorRect.new()
+    frost_rect.set_anchors_and_margins_preset(Control.PRESET_WIDE)
+    frost_rect.color = Color(0.55, 0.85, 1.0, 0.0)
+    frost_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    hud.add_child(frost_rect)
+    blind_rect = ColorRect.new()
+    blind_rect.set_anchors_and_margins_preset(Control.PRESET_WIDE)
+    blind_rect.color = Color(1.0, 1.0, 1.0, 0.0)
+    blind_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    hud.add_child(blind_rect)
 
     lbl_center = _make_full_label(26)
     lbl_toast = _make_label(Control.PRESET_CENTER_TOP, 24)
@@ -969,6 +1059,10 @@ func _animate_hud(delta: float) -> void:
         if player.alive and player.health < 35.0:
             low = (1.0 - player.health / 35.0) * (0.10 + 0.07 * sin(OS.get_ticks_msec() * 0.008))
         vignette.color.a = clamp(hurt_t * 0.35 + low, 0.0, 0.55)
+    if blind_rect != null:
+        blind_rect.color.a = clamp(player.blind_t / 1.6, 0.0, 1.0) if player.alive else 0.0
+    if frost_rect != null:
+        frost_rect.color.a = clamp(player.slow_t, 0.0, 1.0) * 0.22 if player.alive else 0.0
     if lbl_cross != null:
         lbl_cross.rect_pivot_offset = lbl_cross.rect_size * 0.5
         var s: float = 1.0 + hit_t * 0.9
@@ -987,10 +1081,15 @@ func _update_hud(captured: bool) -> void:
     var alive_count: int = _alive_bots()
     if player.alive:
         alive_count += 1
-    lbl_top_left.text = "VIVOS: %d\nABATES: %d\nIA: nível %d%%" % [alive_count, kills, int((brain.skill() - 0.3) / 0.5 * 100.0)]
+    alive_flash_t = max(alive_flash_t - 0.14, 0.0)
+    lbl_top_left.visible = alive_flash_t > 0.0
+    lbl_top_left.modulate.a = clamp(alive_flash_t / 1.2, 0.0, 1.0)
+    lbl_top_left.text = "VIVOS: %d" % alive_count
     lbl_top_right.text = zone.status_text()
     var q: String = ""
-    if quality == 1:
+    if ultra:
+        q = "  (ULTRA)"
+    elif quality == 1:
         q = "  (modo leve)"
     elif quality == 2:
         q = "  (modo muito leve)"
@@ -1003,7 +1102,9 @@ func _update_hud(captured: bool) -> void:
         a += "  (recarregando...)"
     if player.mode == "drive" and player.vehicle != null:
         a = "VELOCIDADE: %d km/h\nCARRO: %d%%" % [int(abs(player.vehicle.speed) * 3.6), int(player.vehicle.hp / 3.0)]
-    lbl_ammo.text = a
+    if player.alive and player.mode == "ground" and player.gren_total() > 0:
+        a += "\nGRANADA: %s x%d  [Q] [G]" % [Grenade.NAMES[player.gren_sel], int(player.gren[player.gren_sel])]
+    lbl_ammo.visible = false
     lbl_cross.visible = captured and not game_over
     var hint: String = ""
     if player.mode == "plane":
@@ -1023,7 +1124,7 @@ func _update_hud(captured: bool) -> void:
         if captured:
             lbl_center.text = ""
         else:
-            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 pistola/fuzil/escopeta (repita p/ alternar)  •  Botão direito: mirar  •  Roda do mouse troca  •  4/5/6 usa item  •  7/8/9 solta item  •  Fique dentro da zona segura!"
+            lbl_center.text = _char_menu() + "CLIQUE PARA JOGAR\n\nWASD mover  •  Mouse mirar  •  Botão esquerdo atirar\nShift correr  •  Espaço pular  •  R recarregar  •  E entrar/sair do carro  •  Esc pausar\nF11 tela cheia  •  F2 muda a qualidade\n\nVocê começa SEM ARMA: procure nas casas e construções\nKit branco = vida  •  Caixa colorida = munição da arma  •  Facho azul = arma\n1/2/3 espaços de arma (só cabem 3; F troca quando cheio)  •  Botão direito: mirar  •  Roda do mouse troca  •  4/5/6 usa item  •  7/8/9 solta item\nMunição só funciona se você carregar a arma dela!  •  Q troca granada  •  segure G para mirar e solte para jogar  •  Fique dentro da zona segura!"
 
 
 func _char_menu() -> String:
@@ -1051,35 +1152,140 @@ func _region_name(p: Vector3) -> String:
     return best
 
 
+func _outl_r(r: float) -> void:
+    if outl != null:
+        outl.radius = r
+        outl.t = 0.0
+
+
+func _gfx_to_quality() -> void:
+    ultra = (gfx == 3)
+    auto_q = (gfx == 2)
+    quality = [2, 1, 0, 0][gfx]
+
+
+func set_gfx(g: int, toast: bool = true) -> void:
+    gfx = g % 4
+    _gfx_to_quality()
+    var cf := ConfigFile.new()
+    cf.load(SETTINGS_FILE)
+    cf.set_value("game", "gfx", gfx)
+    cf.save(SETTINGS_FILE)
+    fps_timer = -4.0
+    set_quality(quality)
+    if toast:
+        _toast("GRÁFICOS: " + ["MUITO BAIXO", "BAIXO", "ALTO", "ULTRA"][gfx])
+
+
 func set_quality(q: int) -> void:
     quality = q
-    OutlineLib.set_enabled(q < 2)        # modo mais leve (F2): sem contorno nos objetos
+    if q != 0:
+        ultra = false
+    _apply_gfx()
     if player.mode != "ground" and player.mode != "drive":
         return
     var cam = player.cam
-    if q == 0:
-        cam.far = 170.0
-        env.fog_depth_begin = 85.0
-        env.fog_depth_end = 160.0
+    if q == 0 and ultra:
+        cam.far = 420.0
+        env.fog_depth_begin = 150.0
+        env.fog_depth_end = 340.0
+        fog_vis = 330.0
+        lod_radius = 160.0
+        _outl_r(130.0)
+    elif q == 0:
+        cam.far = 140.0
+        env.fog_depth_begin = 55.0
+        env.fog_depth_end = 125.0
+        fog_vis = 118.0
         lod_radius = 62.0
+        _outl_r(60.0)
     elif q == 1:
-        cam.far = 90.0
-        env.fog_depth_begin = 45.0
-        env.fog_depth_end = 85.0
+        cam.far = 95.0
+        env.fog_depth_begin = 36.0
+        env.fog_depth_end = 82.0
+        fog_vis = 78.0
         lod_radius = 52.0
+        _outl_r(38.0)
     else:
-        cam.far = 65.0
-        env.fog_depth_begin = 30.0
-        env.fog_depth_end = 60.0
+        cam.far = 66.0
+        env.fog_depth_begin = 24.0
+        env.fog_depth_end = 56.0
+        fog_vis = 54.0
         lod_radius = 36.0
+        _outl_r(0.0)
     lod_t = 0.0
-    if sun_light != null:
-        sun_light.shadow_enabled = (q == 0)
     for g in get_tree().get_nodes_in_group("grass"):
         g.visible = (q == 0)
     if grama != null:
         grama.enabled = q < 2
-        grama.set_range(50.0 if q == 0 else 32.0)
+        grama.set_range(110.0 if ultra else (50.0 if q == 0 else 32.0))
+
+
+# Tudo que muda entre muito baixo / baixo / alto / ultra além de distância e sombra
+func _apply_gfx() -> void:
+    var vp := get_viewport()
+    # resolução: ultra renderiza o 3D na resolução real da janela (nítido) + MSAA; os outros usam 960x540 esticado
+    var tree := get_tree()
+    if ultra:
+        tree.set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_KEEP, Vector2(960, 540))
+        vp.msaa = Viewport.MSAA_DISABLED
+        vp.fxaa = true      # antisserrilhado (MSAA dá tela magenta em alguns drivers, FXAA funciona em todos)
+    else:
+        tree.set_screen_stretch(SceneTree.STRETCH_MODE_VIEWPORT, SceneTree.STRETCH_ASPECT_KEEP, Vector2(960, 540))
+        vp.msaa = Viewport.MSAA_DISABLED
+        vp.fxaa = false
+    # sombras
+    if sun_light != null:
+        sun_light.shadow_enabled = (quality == 0)
+        if ultra:
+            sun_light.directional_shadow_mode = DirectionalLight.SHADOW_PARALLEL_4_SPLITS
+            sun_light.directional_shadow_max_distance = 170.0
+            sun_light.shadow_bias = 0.05
+            sun_light.directional_shadow_blend_splits = true
+        else:
+            sun_light.directional_shadow_mode = DirectionalLight.SHADOW_ORTHOGONAL
+            sun_light.directional_shadow_max_distance = 55.0
+            sun_light.shadow_bias = 0.08
+    # ambiente: bloom, tom de cinema e cor mais viva
+    if env != null:
+        env.glow_enabled = ultra
+        if ultra:
+            env.glow_intensity = 0.55
+            env.glow_strength = 0.95
+            env.glow_bloom = 0.0
+            env.glow_hdr_threshold = 0.92
+            env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+            env.set("glow_levels/2", true)
+            env.set("glow_levels/3", true)
+            env.set("glow_levels/5", true)
+        env.adjustment_enabled = ultra
+        if ultra:
+            env.adjustment_brightness = 1.0
+            env.adjustment_contrast = 1.12
+            env.adjustment_saturation = 1.22
+        env.fog_sun_amount = 0.35 if ultra else 0.0
+        env.fog_sun_color = Color(1.0, 0.9, 0.7)
+        env.fog_depth_curve = 1.5 if ultra else 1.0
+    # céu: nuvens, pássaros e partículas
+    if ultra and ultra_fx == null:
+        ultra_fx = load("res://ultra_fx.gd").new()
+        add_child(ultra_fx)
+    if ultra_fx != null:
+        ultra_fx.set_on(ultra)
+    # texturas do chão com camadas extras
+    if chao != null:
+        for cm in chao.mats:
+            cm.set_shader_param("rich", 1.0 if ultra else 0.0)
+    if tree_mat != null:
+        tree_mat.set_shader_param("wind", 1.0 if gfx >= 2 else 0.0)
+        tree_mat.set_shader_param("rich", 1.0 if ultra else 0.0)
+    if outl != null:
+        outl.set_wind(1.0 if gfx >= 2 else 0.0, 1.0 if ultra else 0.0)
+    # água animada (alto/ultra) ou plano simples (leve)
+    if water_node != null:
+        water_node.material_override = water_mat if gfx >= 2 else water_node.get_meta("flat_mat")
+    if water_mat != null:
+        water_mat.set_shader_param("rich", 1.0 if ultra else 0.0)
 
 
 # ---------------------------------------------------------------- lógica
@@ -1102,7 +1308,7 @@ func _input(event: InputEvent) -> void:
         elif not started and event.scancode >= KEY_1 and event.scancode <= KEY_9:
             _select_char(event.scancode - KEY_1)
         elif event.scancode == KEY_F2:
-            set_quality((quality + 1) % 3)
+            set_gfx(gfx + 1)
         elif event.scancode == KEY_E and player.alive and not game_over:
             if player.mode == "drive":
                 player.leave_vehicle()
@@ -1125,6 +1331,14 @@ func _update_lod(delta: float) -> void:
     if lod_t > 0.0:
         return
     lod_t = 0.3
+    if water_mat != null and env != null:
+        var fc := Vector3(env.fog_color.r, env.fog_color.g, env.fog_color.b)
+        water_mat.set_shader_param("fog_color", fc)
+        water_mat.set_shader_param("fog_a", env.fog_depth_begin)
+        water_mat.set_shader_param("fog_b", env.fog_depth_end)
+        water_mat.set_shader_param("dark", storm.k * 0.8 if storm != null else 0.0)
+    if player != null and player.chr != null:
+        player.chr.set_rich(1.0 if ultra else 0.0)
     var pp := Vector2(player.translation.x, player.translation.z)
     for e in lod_nodes:
         var near: bool = pp.distance_to(e[2]) < lod_radius
@@ -1134,7 +1348,11 @@ func _update_lod(delta: float) -> void:
         if not is_instance_valid(b) or b.chr == null:
             continue
         var d: float = pp.distance_to(Vector2(b.translation.x, b.translation.z))
-        var l0: float = 24.0 if quality == 0 else (18.0 if quality == 1 else 12.0)
+        b.chr.set_fog(env.fog_color, env.fog_depth_begin, env.fog_depth_end)
+        b.chr.set_rich(1.0 if ultra else 0.0)
+        var pz: float = d
+        b.chr.visible = pz < fog_vis
+        var l0: float = 42.0 if ultra else 24.0 if quality == 0 else (18.0 if quality == 1 else 12.0)
         b.chr.set_lod(0 if d < l0 else (1 if d < l0 * 2.0 else 2))
 
 
@@ -1162,6 +1380,8 @@ func _process(delta: float) -> void:
     _update_loops(delta)
     zone.mi.visible = (player.mode == "ground" or player.mode == "drive")   # no ar a parede da zona atrapalharia a vista
     storm.update(delta, player, zone, env, sun_light, funcref(self, "snd"))
+    if ultra_fx != null and player.cam != null:
+        ultra_fx.update(delta, player.cam, storm.k, player.cam.far)
 
     nav_budget = 4
     # A IA observa como o jogador se move durante os tiroteios
@@ -1188,9 +1408,9 @@ func _process(delta: float) -> void:
     if fps_timer >= 3.0:
         fps_timer = 0.0
         var playing: bool = player.mode == "ground" or player.mode == "drive"
-        if playing and quality == 0 and Engine.get_frames_per_second() < 50:
+        if playing and auto_q and quality == 0 and Engine.get_frames_per_second() < 50:
             set_quality(1)
-        elif playing and quality == 1 and Engine.get_frames_per_second() < 30:
+        elif playing and auto_q and quality == 1 and Engine.get_frames_per_second() < 30:
             set_quality(2)
 
     # Itens: só os que estão perto giram e podem ser pegos; os longe ficam escondidos
@@ -1199,13 +1419,16 @@ func _process(delta: float) -> void:
         pick_t = 0.25
         pick_near.clear()
         var pp3: Vector3 = player.translation
-        var vr: float = 70.0 if quality == 0 else 45.0
+        var vr: float = 125.0 if ultra else (70.0 if quality == 0 else 45.0)
         for p in pickups:
             var pn = p["node"]
             var dd: float = Vector2(pn.translation.x - pp3.x, pn.translation.z - pp3.z).length()
             pn.visible = dd < vr
             if dd < 28.0:
                 pick_near.append(p)
+    swap_t -= delta
+    if swap_t <= 0.0:
+        swap_cand = null
     var bt: float = OS.get_ticks_msec() * 0.001
     for p in pick_near.duplicate():
         var node = p["node"]
@@ -1248,6 +1471,7 @@ func _on_player_died() -> void:
 
 
 func _on_bot_died(killer) -> void:
+    alive_flash_t = 4.5
     if killer == player:
         kills += 1
 

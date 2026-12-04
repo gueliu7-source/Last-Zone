@@ -2,7 +2,7 @@ extends Control
 # Minimapa: mostra o mapa (chão, estradas, construções), a zona segura e você.
 # No chão o mapa gira com a câmera (frente = para cima). No avião/queda mostra o mapa inteiro.
 
-const SIZE := 184.0
+const SIZE := 128.0
 const WINDOW_M := 105.0        # metros visíveis (largura) quando está no chão
 
 var main = null
@@ -102,7 +102,7 @@ func _process(d: float) -> void:
         return
     upd_t = 0.033            # 30 redesenhos por segundo bastam para um minimapa
     var vs: Vector2 = get_viewport_rect().size
-    rect_position = Vector2(vs.x - SIZE - 14.0, 64.0)
+    rect_position = Vector2(vs.x - SIZE - 12.0, 52.0)
     update()
 
 

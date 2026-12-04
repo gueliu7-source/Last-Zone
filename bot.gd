@@ -7,6 +7,7 @@ signal bot_died(killer)
 const FX = preload("res://fx.gd")
 const CharacterScript = preload("res://character.gd")
 const Weapons = preload("res://weapons.gd")
+const Grenade = preload("res://grenade.gd")
 const MapData = preload("res://map_data.gd")
 
 # Mesmos ajustes do jogador (veja player.gd)
@@ -84,6 +85,10 @@ var n_vis := 0
 
 # --- itens / munição ---
 var medkits := 0
+var gren := {}               # tipo -> quantidade
+var gren_cd := 6.0
+var slow_t := 0.0
+var blind_t := 0.0
 var heal_t := 0.0
 var step_t := 0.0
 var ammo_store := {}         # id da arma -> [carregador, reserva]
@@ -248,11 +253,57 @@ func _candidates() -> Array:
 func _los(c) -> bool:
     var o: Vector3 = global_transform.origin + Vector3(0, 1.4, 0)
     var t: Vector3 = c.global_transform.origin + Vector3(0, 1.2, 0)
+    if Grenade.smoke_blocks(get_tree(), o, t):
+        return false
     var hit: Dictionary = get_world().direct_space_state.intersect_ray(o, t, [self])
     if hit.empty() or hit["collider"] == c:
         return true
     var veh = c.get("vehicle")   # jogador dentro de um carro: o carro conta como o jogador
     return veh != null and hit["collider"] == veh
+
+
+func apply_status(kind: String, dur: float) -> void:
+    if kind == "slow":
+        slow_t = max(slow_t, dur)
+    elif kind == "blind":
+        blind_t = max(blind_t, dur)
+        enemy_visible = false
+
+
+func give_random_grenades() -> void:
+    var pool := ["frag", "frag", "frag", "fire", "ice", "smoke", "flash"]
+    for i in range(randi() % 3):
+        var k: String = pool[randi() % pool.size()]
+        gren[k] = int(gren.get(k, 0)) + 1
+    gren_cd = rand_range(5.0, 14.0)
+
+
+func _try_grenade(d: float) -> void:
+    var avail := []
+    for k in gren:
+        if int(gren[k]) > 0:
+            avail.append(k)
+    gren_cd = rand_range(5.0, 9.0)
+    if avail.empty() or randf() > 0.55:
+        return
+    var k: String = avail[randi() % avail.size()]
+    var target: Vector3 = enemy.global_transform.origin + Vector3(0, 0.3, 0)
+    var o: Vector3 = global_transform.origin + Vector3(0, 1.5, 0)
+    if k == "smoke":
+        # fumaça entre os dois, para esconder o bot
+        target = global_transform.origin.linear_interpolate(target, 0.35) + Vector3(0, 0.3, 0)
+    var err: float = (1.0 - _skill()) * 3.5
+    target += Vector3(rand_range(-err, err), 0, rand_range(-err, err))
+    var dirh: Vector3 = (target - o)
+    dirh.y = 0.0
+    if dirh.length() < 0.5:
+        return
+    var hit: Dictionary = get_world().direct_space_state.intersect_ray(o, o + dirh.normalized() * 1.4, [self])
+    if not hit.empty():
+        return
+    gren[k] = int(gren[k]) - 1
+    Grenade.spawn(main, k, o + dirh.normalized() * 0.5, Grenade.aim_velocity(o, target, Grenade.THROW_SPEED), self)
+    main.snd("gren_throw", global_transform.origin, -6.0)
 
 
 func set_persona(p: String) -> void:
@@ -308,6 +359,13 @@ func _item_value(p: Dictionary) -> float:
     var k: String = str(p["kind"])
     var iw: String = str(p["wid"])
     if k == "weapon":
+        if not ammo_store.has(iw) and ammo_store.size() >= 3:
+            var worst: float = 999.0
+            for sk in ammo_store:
+                if sk != wid:
+                    worst = min(worst, _rank(sk))
+            if _rank(iw) - worst < 0.4:
+                return 0.0
         if not _has_ammo():
             return 100.0
         var gain: float = _rank(iw) - _rank(wid)
@@ -322,9 +380,11 @@ func _item_value(p: Dictionary) -> float:
         if persona == "estrategista":
             v += 12.0
         return v
+    if k == "grenade":
+        return 30.0 if int(gren.get(iw, 0)) < 2 else 0.0
     if k == "ammo":
         if not ammo_store.has(iw) and iw != wid:
-            return 4.0
+            return 0.0           # só serve para a arma que ele carrega
         var wd: Dictionary = Weapons.get_data(iw)
         var have: int = _reserve_of(iw)
         var mg: int = int(wd["mag"])
@@ -386,6 +446,18 @@ func equip(id: String) -> void:
 
 # Pegou um item do chão
 func _collect(p: Dictionary) -> void:
+    if str(p["kind"]) == "ammo" and not ammo_store.has(str(p["wid"])) and str(p["wid"]) != wid:
+        return
+    if str(p["kind"]) == "weapon" and not ammo_store.has(str(p["wid"])) and ammo_store.size() >= 3:
+        var worst_id := ""
+        var wr: float = 999.0
+        for sk in ammo_store:
+            if sk != wid and _rank(sk) < wr:
+                wr = _rank(sk)
+                worst_id = sk
+        if worst_id == "" or _rank(str(p["wid"])) - wr < 0.4:
+            return
+        ammo_store.erase(worst_id)
     if not main.take_pickup(p):
         return
     var iw: String = str(p["wid"])
@@ -401,6 +473,8 @@ func _collect(p: Dictionary) -> void:
                 ammo_store[iw][1] = int(ammo_store[iw][1]) + int(Weapons.get_data(iw)["mag"])
             if not _has_ammo() or _rank(iw) > _rank(wid):
                 equip(iw)
+        "grenade":
+            gren[iw] = int(gren.get(iw, 0)) + 1
         "health":
             medkits = int(min(medkits + 1, 3))
         "ammo":
@@ -1085,6 +1159,12 @@ func _physics_process(delta: float) -> void:
     var want := Vector3.ZERO
     var face := Vector3.ZERO
     var speed: float = MOVE_SPEED * p_speed
+    if slow_t > 0.0:
+        slow_t -= delta
+        speed *= 0.35
+    if blind_t > 0.0:
+        blind_t -= delta
+        enemy_visible = false
     var now_s: float = OS.get_ticks_msec() * 0.001
 
     if heal_t > 0.0:
@@ -1158,6 +1238,10 @@ func _physics_process(delta: float) -> void:
             # cauteloso: golpe rápido e preciso, depois sai de perto
             if persona == "cauteloso" and d < 9.0:
                 want = (f.cross(Vector3.UP) * strafe * 0.8 + f * -0.3).normalized()
+        # granada
+        gren_cd -= delta
+        if gren_cd <= 0.0 and enemy_visible and blind_t <= 0.0 and enemy != null and is_instance_valid(enemy) and d > 7.0 and d < 30.0:
+            _try_grenade(d)
         # atirar
         react_t -= delta
         fire_cd -= delta

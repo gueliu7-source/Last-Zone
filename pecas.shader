@@ -7,12 +7,22 @@ render_mode cull_disabled;
 uniform sampler2D atlas : hint_albedo;
 uniform sampler2D detail : hint_albedo;
 uniform float strength = 1.0;
+uniform float wind = 0.0;      // 1.0 = árvore balançando ao vento (só nas peças de natureza)
+uniform float rich = 0.0;
 
 varying vec3 lpos;
 varying vec3 lnrm;
 varying float wy;
 
 void vertex() {
+    if (wind > 0.0) {
+        float h = max(VERTEX.y, 0.0);
+        float ph = WORLD_MATRIX[3].x * 0.37 + WORLD_MATRIX[3].z * 0.23;
+        float amp = min(h * h * 0.0022, 0.30) * wind;
+        VERTEX.x += sin(TIME * 1.35 + ph) * amp + sin(TIME * 0.7 + ph * 1.7) * amp * 0.5;
+        VERTEX.z += cos(TIME * 1.10 + ph * 1.3) * amp * 0.7;
+        VERTEX.x += sin(TIME * 5.2 + VERTEX.y * 2.1 + ph) * 0.02 * wind * min(h * 0.2, 1.0) * rich;
+    }
     lpos = VERTEX;
     lnrm = NORMAL;
     wy = (WORLD_MATRIX * vec4(VERTEX, 1.0)).y;

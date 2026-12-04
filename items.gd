@@ -3,7 +3,6 @@ extends Reference
 # Cada item é UMA malha só (partes unidas, cor por vértice) para pesar pouco.
 
 const Weapons = preload("res://weapons.gd")
-const OutlineLib = preload("res://outline.gd")
 
 const AMMO_AMOUNT := {"pistol": 24, "rifle": 40, "shotgun": 10, "revolver": 12, "deagle": 16, "mpistol": 48,
     "smg": 48, "ak": 40, "burst": 36, "dmr": 20, "sniper": 10, "lmg": 90, "autosg": 16, "doublesg": 8}
@@ -100,6 +99,24 @@ static func ammo_mesh(wid: String) -> ArrayMesh:
     return _finish(st)
 
 
+static func grenade_mesh(gtype: String) -> ArrayMesh:
+    var cols := {"frag": Color(0.30, 0.45, 0.22), "fire": Color(1.0, 0.45, 0.10), "ice": Color(0.55, 0.85, 1.0),
+        "smoke": Color(0.70, 0.72, 0.76), "flash": Color(1.0, 0.95, 0.45)}
+    var col: Color = cols.get(gtype, Color(0.5, 0.5, 0.5))
+    var st := SurfaceTool.new()
+    st.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var dark := Color(0.14, 0.14, 0.15)
+    var metal := Color(0.8, 0.8, 0.84)
+    _pad(st, col)
+    _add_box(st, Vector3(0, 0.22, 0), Vector3(0.26, 0.30, 0.26), col)
+    _add_box(st, Vector3(0, 0.22, 0), Vector3(0.28, 0.05, 0.28), dark)
+    _add_box(st, Vector3(0, 0.42, 0), Vector3(0.10, 0.10, 0.10), dark)
+    _add_box(st, Vector3(0.13, 0.38, 0), Vector3(0.03, 0.2, 0.06), metal)
+    if gtype == "fire":
+        _add_box(st, Vector3(0, 0.5, 0), Vector3(0.06, 0.1, 0.06), Color(1.0, 0.8, 0.2))
+    return st.commit()
+
+
 static func pad_mesh(col: Color) -> ArrayMesh:
     var st := SurfaceTool.new()
     st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -129,7 +146,10 @@ static func make(kind: String, wid: String, cache: Dictionary) -> Spatial:
         mi.mesh = cache["padw"]
     else:
         if not cache.has(key):
-            cache[key] = medkit_mesh() if kind == "health" else ammo_mesh(wid)
+            if kind == "grenade":
+                cache[key] = grenade_mesh(wid)
+            else:
+                cache[key] = medkit_mesh() if kind == "health" else ammo_mesh(wid)
         mi.mesh = cache[key]
     mi.material_override = cache["mat"]
     mi.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
@@ -156,10 +176,10 @@ static func make(kind: String, wid: String, cache: Dictionary) -> Spatial:
     beam.mesh = cache["beam"]
     beam.material_override = cache[bkey]
     beam.translation = Vector3(0, 1.2, 0)
+    beam.set_meta("ol", true)
     beam.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
     root.add_child(beam)
     root.scale = Vector3(1.35, 1.35, 1.35)
-    OutlineLib.apply_tree(root)         # contorno fino nos itens (o facho de luz é transparente e fica de fora)
     return root
 
 

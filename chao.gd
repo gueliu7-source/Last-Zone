@@ -34,6 +34,7 @@ var chunks := {}
 var tex_cache := {}
 var mat_cache := {}
 var shader = null
+var mats: Array = []      # todos os materiais de chão/estrada (o main liga o modo ultra neles)
 
 
 func _init() -> void:
@@ -265,6 +266,7 @@ func _mk_mat(tx, tint: Color, use_uv: bool, tile: float):
     m.set_shader_param("tint", tint)
     m.set_shader_param("use_uv", use_uv)
     m.set_shader_param("tile_size", tile)
+    mats.append(m)
     return m
 
 

@@ -4,7 +4,7 @@ extends Spatial
 
 const CEL_SHADER = preload("res://cel.shader")
 const AnimExtra = preload("res://anim_extra.gd")
-const OutlineLib = preload("res://outline.gd")
+const OUTLINE_SHADER = preload("res://outline.shader")
 
 const ALIASES = {
     "idle": ["idle", "Idle", "IDLE", "stand", "Stand"],
@@ -82,13 +82,41 @@ func _style(node: Node, outline_width: float) -> void:
                 cel.set_shader_param("tint", orig.albedo_color)
                 if orig.albedo_texture != null:
                     cel.set_shader_param("albedo_tex", orig.albedo_texture)
-            var ol = OutlineLib.skin_mat()      # contorno fino compartilhado (largura em pixels)
+            var ol := ShaderMaterial.new()
+            ol.shader = OUTLINE_SHADER
             cel.next_pass = ol
             outlines.append([cel, ol])
             node.set_surface_material(i, cel)
             cels.append(cel)
     for c in node.get_children():
         _style(c, outline_width)
+
+
+var _rich := -1.0
+
+
+func set_rich(v: float) -> void:
+    if v == _rich:
+        return
+    _rich = v
+    for m in cels:
+        m.set_shader_param("rich", v)
+
+
+var _fog_k := Vector3(-1, -1, -1)
+
+
+func set_fog(col: Color, a: float, b: float) -> void:
+    var k := Vector3(col.r + col.g + col.b, a, b)
+    if k == _fog_k:
+        return
+    _fog_k = k
+    var v := Vector3(col.r, col.g, col.b)
+    for e in outlines:
+        for m in e:
+            m.set_shader_param("fog_color", v)
+            m.set_shader_param("fog_a", a)
+            m.set_shader_param("fog_b", b)
 
 
 func set_lod(l: int) -> void:

@@ -4,7 +4,6 @@ signal sound(name)
 # Animações (empunhar, correr, recuo, recarregar, sacar) são calculadas em código por arma.
 
 const Weapons = preload("res://weapons.gd")
-const OutlineLib = preload("res://outline.gd")
 
 var chr = null
 var skel: Skeleton = null
@@ -99,9 +98,8 @@ func equip(id: String, play_draw: bool = true) -> void:
         gun = inst
         add_child(gun)
         gun.rotation = Vector3.ZERO
-        # sombreamento simples + contorno fino (o material do glb já tem cor de vértice)
+        # sombreamento simples (sem contorno): o material do glb já tem cor de vértice
         _set_unshadowed(gun)
-        OutlineLib.apply_tree(gun)
     sup.translation = data["support"]
     muz.translation = data["muzzle"]
     if play_draw:

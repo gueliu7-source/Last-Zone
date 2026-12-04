@@ -116,7 +116,6 @@ func _ready() -> void:
     add_child(wire)
 
     ghost_mat = mat.duplicate()
-    ghost_mat.next_pass = null          # o fantasma não leva contorno
     if ghost_mat is ShaderMaterial:
         var gsh := Shader.new()
         gsh.code = mat.shader.code.replace("render_mode cull_disabled;", "render_mode cull_disabled, blend_mix;").replace("// GHOST: ", "")
