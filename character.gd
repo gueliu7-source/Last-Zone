@@ -4,6 +4,7 @@ extends Spatial
 
 const CEL_SHADER = preload("res://cel.shader")
 const AnimExtra = preload("res://anim_extra.gd")
+const CharGen = preload("res://char_gen.gd")
 const OUTLINE_SHADER = preload("res://outline.shader")
 
 const ALIASES = {
@@ -28,13 +29,15 @@ const WeaponRig = preload("res://weapon_rig.gd")
 
 # Retorna false se o arquivo não existir (aí o jogo usa o boneco simples).
 func setup(path: String, height: float, yaw_deg: float, outline_world: float) -> bool:
-    if not ResourceLoader.exists(path):
-        return false
-    var res = load(path)
-    if res == null or not (res is PackedScene):
-        return false
-
-    model_root = res.instance()
+    if path.begins_with("gen://"):
+        model_root = CharGen.build(path.substr(6))
+    else:
+        if not ResourceLoader.exists(path):
+            return false
+        var res = load(path)
+        if res == null or not (res is PackedScene):
+            return false
+        model_root = res.instance()
     add_child(model_root)
     model_root.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
 
@@ -54,6 +57,8 @@ func setup(path: String, height: float, yaw_deg: float, outline_world: float) ->
     _style(model_root, outline_world / s)
     anim = _find_anim(model_root)
     AnimExtra.apply(anim)
+    if anim != null:
+        anim.playback_process_mode = AnimationPlayer.ANIMATION_PROCESS_MANUAL
     skeleton = _find_skel(model_root)
     play("idle")
     return true
@@ -191,7 +196,7 @@ func play(action: String) -> void:
         return
     if action == "idle" or action == "run" or action == "sprint" or action == "fall" or action == "skydive":
         anim.get_animation(n).loop = true
-    var blend := 0.15
+    var blend := 0.22
     if action == "jump": blend = 0.06
     elif action == "fall" or action == "skydive": blend = 0.25
     elif action == "sprint": blend = 0.12
@@ -259,6 +264,7 @@ func body_fx(delta: float, local_vel: Vector3, turn_rate: float, on_floor: bool,
         rotation = Vector3(0.0, yaw_local, 0.0)
         scale = Vector3.ONE
         return
+    turn_vel = lerp(turn_vel, turn_rate, min(delta * 8.0, 1.0))
     var k: float = min(delta * 9.0, 1.0)
     var fwd: float = clamp(-local_vel.z / 11.0, -1.0, 1.0)
     var side: float = clamp(local_vel.x / 11.0, -1.0, 1.0)
@@ -312,6 +318,52 @@ func _process(delta: float) -> void:
         lock -= delta
         if lock <= 0.0:
             current = ""
+    if anim != null and skeleton != null and anim.playback_active:
+        anim.advance(delta)          # animação manual: a camada procedural entra por cima, sem acumular
+        _apply_fx(delta)
+
+
+# ---- camada procedural (corpo acompanha a mira, torção da corrida, giro com atraso) ----
+var aim_pitch := 0.0          # inclinação da câmera (+ = olhando para cima); o jogador atualiza todo quadro
+var aim_w := 1.0
+var turn_vel := 0.0
+var step_phase := 0.0         # 0..1 do ciclo de passos
+var _fx := {}
+var _bidx := {}
+var _runk := 0.0
+const FX_BONES := ["Hips", "Spine", "Chest", "Neck", "Head"]
+
+
+func _apply_fx(delta: float) -> void:
+    if current == "death" or lod >= 2:
+        return
+    if _bidx.empty():
+        for b in FX_BONES:
+            _bidx[b] = skeleton.find_bone(b)
+    var running: bool = current == "run" or current == "sprint"
+    _runk = move_toward(_runk, (1.0 if running else 0.0), delta * 6.0)
+    if running and anim.current_animation_length > 0.0:
+        step_phase = anim.current_animation_position / anim.current_animation_length
+    var p: float = clamp(aim_pitch, -1.2, 1.2) * 57.3 * aim_w
+    var sp: float = 1.7 if current == "sprint" else 1.0
+    var tw: float = sin(step_phase * TAU) * 4.5 * sp * _runk
+    var tl: float = clamp(turn_vel * 0.9, -7.0, 7.0)
+    var bounce: float = cos(step_phase * TAU * 2.0) * 1.2 * _runk
+    var tg := {
+        "Hips": Vector3(0.0, -tw * 0.6, 0.0),
+        "Spine": Vector3(-p * 0.22 + bounce, tw * 0.5 + tl * 0.25, 0.0),
+        "Chest": Vector3(-p * 0.30 - bounce, tw * 0.6 + tl * 0.35, 0.0),
+        "Neck": Vector3(-p * 0.18, -tw * 0.3, 0.0),
+        "Head": Vector3(-p * 0.25, -tw * 0.5 - tl * 0.3, 0.0)}
+    var k: float = min(delta * 10.0, 1.0)
+    for b in FX_BONES:
+        var i: int = _bidx[b]
+        if i < 0:
+            continue
+        var cur: Vector3 = _fx.get(b, Vector3.ZERO).linear_interpolate(tg[b], k)
+        _fx[b] = cur
+        var pose: Transform = skeleton.get_bone_pose(i)
+        skeleton.set_bone_pose(i, Transform(Basis(Vector3(deg2rad(cur.x), deg2rad(cur.y), deg2rad(cur.z))) * pose.basis, pose.origin))
 
 
 # Cor de variação para os bots não ficarem todos iguais (mistura leve com a cor original)

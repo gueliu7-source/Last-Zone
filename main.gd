@@ -24,9 +24,9 @@ const PLANE_SPEED := 30.0
 
 const BOT_COUNT := 31          # 31 bots + o jogador = 32 jogadores
 const CHARS := [
-    ["Kael", "res://player.glb"], ["Raven", "res://char_raven.glb"], ["Rex", "res://char_rex.glb"],
-    ["Nova", "res://char_nova.glb"], ["Blaze", "res://char_blaze.glb"], ["Jade", "res://char_jade.glb"],
-    ["Neon", "res://char_neon.glb"]
+    ["Kael", "gen://Kael"], ["Raven", "gen://Raven"], ["Rex", "gen://Rex"],
+    ["Nova", "gen://Nova"], ["Blaze", "gen://Blaze"], ["Jade", "gen://Jade"],
+    ["Neon", "gen://Neon"]
 ]
 const SETTINGS_FILE := "user://settings.cfg"
 const WEAPON_ITEMS := 66

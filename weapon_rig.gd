@@ -36,6 +36,8 @@ var t_ := 0.0
 var ev_done := {}
 var last_cycle := 0
 var main_ref = null
+var sway := Vector2.ZERO      # inércia da arma ao girar (mola)
+var sway_v := Vector2.ZERO
 
 
 func setup(c, skeleton: Skeleton) -> void:
@@ -160,6 +162,16 @@ func _process(delta: float) -> void:
     # locomoção
     pos += _loco_offset()
     pitch += _loco_pitch()
+    # inércia ao girar a câmera + balanço sincronizado com os passos
+    var tv: float = chr.turn_vel
+    sway_v += (Vector2(clamp(tv * 0.012, -0.06, 0.06), clamp(-chr.aim_pitch * 0.0, -1.0, 1.0)) - sway) * 60.0 * delta - sway_v * 11.0 * delta
+    sway += sway_v * delta
+    var sk: float = 1.0 - ads_k
+    pos.x += sway.x * sk
+    roll += sway.x * 1.5 * sk
+    var ph: float = chr.step_phase * TAU
+    pos.y += cos(ph * 2.0) * 0.012 * (run_amt + sprint_amt) * sk
+    pos.x += sin(ph) * 0.008 * (run_amt + sprint_amt) * sk
     # recuo
     var k: float = kick
     var rec: float = d["recoil"]

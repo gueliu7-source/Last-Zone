@@ -151,11 +151,9 @@ func _ready() -> void:
     chr = CharacterScript.new()
     visual.add_child(chr)
     var model_path: String = char_path
-    var custom: bool = model_path != "" and ResourceLoader.exists(model_path)
+    var custom: bool = model_path != ""
     if not custom:
-        model_path = "res://bot.glb"
-        if not ResourceLoader.exists(model_path):
-            model_path = "res://player.glb"   # sem bot.glb, os bots usam o mesmo modelo (com cor diferente)
+        model_path = "gen://Kael"
     if chr.setup(model_path, MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH):
         if not custom:
             chr.set_tint(base_color)

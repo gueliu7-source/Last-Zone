@@ -38,7 +38,7 @@ var velocity := Vector3.ZERO
 var arm
 var cam
 var chr = null
-var model_path := "res://player.glb"   # o main define qual personagem antes de adicionar
+var model_path := "gen://Kael"   # o main define qual personagem antes de adicionar
 var gun_node = null
 var wid := "rifle"
 var burst_left := 0
@@ -127,12 +127,12 @@ func _ready() -> void:
     add_child(cs)
     cshape = cs
 
-    # Modelo 3D anime (res://player.glb). Se não existir, usa o boneco simples.
+    # Modelo 3D anime (gen://Kael). Se não existir, usa o boneco simples.
     chr = CharacterScript.new()
     add_child(chr)
     var ok: bool = chr.setup(model_path, MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH)
-    if not ok and model_path != "res://player.glb":
-        ok = chr.setup("res://player.glb", MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH)
+    if not ok and model_path != "gen://Kael":
+        ok = chr.setup("gen://Kael", MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH)
     if not ok:
         chr.queue_free()
         chr = null
@@ -658,6 +658,8 @@ func _body_and_camera(delta: float, moving: bool, sprinting: bool) -> void:
     prev_vy = velocity.y
     if chr != null:
         chr.body_fx(delta, lv, turn, floor_now, wrapf(body_yaw - rotation.y, -PI, PI))
+        chr.aim_pitch = pitch + cam_kick
+        chr.aim_w = 1.0 - ads
     # balanço da câmera ao andar (passo) e mola de pouso
     var target_amt: float = 0.0
     if moving and floor_now:
@@ -1126,4 +1128,4 @@ func set_character(path: String) -> void:
     chr = CharacterScript.new()
     add_child(chr)
     if not chr.setup(path, MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH):
-        chr.setup("res://player.glb", MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH)
+        chr.setup("gen://Kael", MODEL_HEIGHT, MODEL_YAW, OUTLINE_WIDTH)

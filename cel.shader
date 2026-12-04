@@ -15,14 +15,16 @@ uniform float fog_b = 2000.0;
 
 varying vec3 wn;
 varying vec3 vn;
+varying vec3 vcol;
 
 void vertex() {
     wn = (WORLD_MATRIX * vec4(NORMAL, 0.0)).xyz;
     vn = (MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+    vcol = COLOR.rgb * 1.3;
 }
 
 void fragment() {
-    vec3 c = texture(albedo_tex, UV).rgb * tint.rgb;
+    vec3 c = texture(albedo_tex, UV).rgb * tint.rgb * vcol;
     float nl = dot(normalize(wn), normalize(light_dir));
     // 3 faixas: sombra, meio-tom, luz
     float shade = 0.58 + 0.24 * smoothstep(-0.05, 0.05, nl) + 0.18 * smoothstep(0.35, 0.45, nl);
