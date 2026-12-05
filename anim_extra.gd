@@ -147,6 +147,8 @@ static func _merge(a: Dictionary, b: Dictionary) -> Dictionary:
 static func apply(player: AnimationPlayer) -> void:
     if player == null or not player.has_animation("idle") or not player.has_animation("run"):
         return
+    if player.has_animation("sprint") and player.has_animation("skydive"):
+        return      # animações geradas por anim_gen.gd já vêm completas
     var idle0: Animation = player.get_animation("idle")
     var cache = idle0.get_meta("extras") if idle0.has_meta("extras") else null
     if cache == null:

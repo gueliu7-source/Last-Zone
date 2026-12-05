@@ -127,7 +127,11 @@ func set_ik(on: bool) -> void:
     if ik_r == null:
         return
     if on:
-        ik_r.start(); ik_l.start()
+        ik_r.start()
+        if cls == "melee":
+            ik_l.stop()           # arma branca: uma mão só, a outra fica solta
+        else:
+            ik_l.start()
     else:
         ik_r.stop(); ik_l.stop()
 
@@ -262,6 +266,8 @@ func _state_pose() -> Array:
         return [Vector3(0.0, 0.0, 0.0), 0.0, 0.0, 0.0, Vector3(0.0, 0.0, 0.14 * s)]
     if state == "reload":
         return _reload_pose(t)
+    if state == "swing":
+        return _swing_pose(t)
     return [z, 0.0, 0.0, 0.0, z]
 
 
@@ -356,6 +362,42 @@ func _reload_pose(t: float) -> Array:
 
 
 # ---------------------------------------------------------------- chamadas do jogo
+var swing_len := 0.5
+var swing_style := "slash"
+var swing_side := 1.0
+
+
+func on_swing(style: String, length: float) -> void:
+    state = "swing"
+    state_t = 0.0
+    swing_len = max(length * 0.9, 0.2)
+    swing_style = style
+    swing_side = -swing_side if style == "slash" else 1.0
+    ev_done.clear()
+
+
+func _swing_pose(t: float) -> Array:
+    var u: float = t / swing_len
+    if u >= 1.0:
+        state = "idle"
+        return [Vector3.ZERO, 0.0, 0.0, 0.0, Vector3.ZERO]
+    var z := Vector3.ZERO
+    var s: float = swing_side
+    var keys: Array
+    match swing_style:
+        "smash":
+            keys = [[0.0, z, 0.0, 0.0, 0.0, z], [0.36, Vector3(0.0, 0.26, 0.12), 1.25, 0.0, 0.0, z],
+                [0.55, Vector3(0.0, -0.14, -0.30), -0.65, 0.0, 0.0, z], [0.7, Vector3(0.0, -0.12, -0.28), -0.55, 0.0, 0.0, z], [1.0, z, 0.0, 0.0, 0.0, z]]
+        "stab":
+            keys = [[0.0, z, 0.0, 0.0, 0.0, z], [0.3, Vector3(0.02, 0.0, 0.26), 0.0, 0.0, 0.0, z],
+                [0.48, Vector3(0.0, 0.0, -0.42), 0.0, 0.0, 0.0, z], [0.62, Vector3(0.0, 0.0, -0.40), 0.0, 0.0, 0.0, z], [1.0, z, 0.0, 0.0, 0.0, z]]
+        _:
+            keys = [[0.0, z, 0.0, 0.0, 0.0, z], [0.28, Vector3(0.12 * s, 0.08, 0.14), 0.3, 0.6 * s, -0.9 * s, z],
+                [0.5, Vector3(-0.12 * s, -0.02, -0.2), -0.1, -0.4 * s, 0.9 * s, z], [0.64, Vector3(-0.11 * s, -0.02, -0.18), -0.1, -0.35 * s, 0.8 * s, z], [1.0, z, 0.0, 0.0, 0.0, z]]
+    var r = _lerpk(keys, u)
+    return [r[1], r[2], r[3], r[4], r[5]]
+
+
 func on_fire() -> void:
     kick = 1.0
     flash_t = 0.05

@@ -57,6 +57,7 @@ var plane = null
 var plane_vel := Vector3.ZERO
 var air_t := 0.0
 var step_t := 0.0
+var last_step_idx := -99
 var canopy = null
 var agl := 0.0
 var vehicle = null          # carro que está dirigindo (mode == "drive")
@@ -83,6 +84,10 @@ var gren := {"frag": 0, "fire": 0, "ice": 0, "smoke": 0, "flash": 0}
 var gren_sel := "frag"
 var gren_aim := false
 var gren_cd := 0.0
+var charge := 0.0
+const CHARGE_MAX := 100.0
+const BOLT_COST := 60.0
+var bolt_cd := 0.0
 var gren_line = null
 var gren_mark = null
 var slow_t := 0.0
@@ -94,6 +99,9 @@ var body_yaw := 0.0     # para onde o corpo olha (a câmera é independente, com
 var aim_t := 0.0
 var ads := 0.0              # 0 = câmera normal, 1 = mirando (botão direito): visão em 1ª pessoa / luneta
 var aim_held := false
+var mobile := false          # controles de toque
+var t_move := Vector2.ZERO
+var t_fire := false
 const EYE_POS := Vector3(0.13, 1.62, -0.12)       # câmera ao mirar (altura dos olhos, na frente da cabeça)
 const ADS_FOV := 58.0
 
@@ -200,7 +208,7 @@ func _input(event: InputEvent) -> void:
     if event is InputEventKey and not event.echo and mode == "ground":
         if event.scancode == KEY_G:
             if event.pressed:
-                if gren_total() > 0 and gren_cd <= 0.0 and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+                if gren_total() > 0 and gren_cd <= 0.0 and _cap():
                     if gren[gren_sel] <= 0:
                         gren_cycle()
                     gren_aim = true
@@ -209,7 +217,9 @@ func _input(event: InputEvent) -> void:
                 throw_grenade()
         elif event.scancode == KEY_Q and event.pressed:
             gren_cycle()
-    if event is InputEventKey and event.pressed and not event.echo and mode == "ground":
+        elif event.scancode == KEY_V and event.pressed:
+            cast_lightning()
+    if event is InputEventKey and event.pressed and not event.echo and mode == "ground" and get_tree().current_scene.get("loot_open") == null:
         var m = get_tree().current_scene
         if "started" in m and m.started:
             if event.scancode == KEY_1:
@@ -225,27 +235,58 @@ func _input(event: InputEvent) -> void:
                 use_slot(event.scancode - KEY_4)
             elif event.scancode >= KEY_7 and event.scancode <= KEY_9:
                 drop_slot(event.scancode - KEY_7)
-    if event is InputEventMouseButton and event.pressed and mode == "ground" and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+    if event is InputEventMouseButton and event.pressed and mode == "ground" and _cap():
         if event.button_index == BUTTON_WHEEL_UP:
             cycle_weapon(-1)
         elif event.button_index == BUTTON_WHEEL_DOWN:
             cycle_weapon(1)
-    if event is InputEventMouseButton and event.button_index == BUTTON_RIGHT:
-        aim_held = event.pressed and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
-    if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
-        var sens: float = MOUSE_SENS
-        if ads > 0.0 and scope_kind() != "":
-            sens *= lerp(1.0, scope_fov() / ADS_FOV, ads)       # mira lenta em luneta com zoom
-        elif ads > 0.0:
-            sens *= lerp(1.0, 0.8, ads)
-        rotate_y(-event.relative.x * sens)
-        pitch = clamp(pitch - event.relative.y * sens, -1.3, 1.2)
-        arm.rotation.x = pitch + cam_kick
+    if event is InputEventMouseButton and event.button_index == BUTTON_RIGHT and not mobile:
+        aim_held = event.pressed and _cap()
+    if event is InputEventMouseMotion and _cap() and not mobile:
+        look(event.relative)
+
+
+func _cap() -> bool:
+    return mobile or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
+
+
+func look(rel: Vector2) -> void:
+    var sens: float = MOUSE_SENS
+    if ads > 0.0 and scope_kind() != "":
+        sens *= lerp(1.0, scope_fov() / ADS_FOV, ads)       # mira lenta em luneta com zoom
+    elif ads > 0.0:
+        sens *= lerp(1.0, 0.8, ads)
+    rotate_y(-rel.x * sens)
+    pitch = clamp(pitch - rel.y * sens, -1.3, 1.2)
+    arm.rotation.x = pitch + cam_kick
+
+
+func cast_lightning() -> void:
+    if not alive or mode != "ground" or bolt_cd > 0.0 or not _cap():
+        return
+    var m = get_tree().current_scene
+    if charge < BOLT_COST:
+        if m.has_method("_toast"):
+            m._toast("CARGA INSUFICIENTE - fique na tempestade")
+        return
+    var o: Vector3 = cam.global_transform.origin
+    var d: Vector3 = -cam.global_transform.basis.z
+    var hit: Dictionary = get_world().direct_space_state.intersect_ray(o, o + d * 70.0, [self])
+    var pt: Vector3 = o + d * 70.0
+    if not hit.empty():
+        pt = hit["position"]
+    charge -= BOLT_COST
+    bolt_cd = 1.2
+    cam_kick += 0.03
+    if m.has_method("lightning_strike"):
+        m.lightning_strike(pt, self)
 
 
 func _physics_process(delta: float) -> void:
     if not alive:
         return
+    if bolt_cd > 0.0:
+        bolt_cd -= delta
 
     if mode != "ground":
         ads = 0.0
@@ -264,6 +305,10 @@ func _physics_process(delta: float) -> void:
         return
 
     fire_cd = max(fire_cd - delta, 0.0)
+    if melee_hit_t > 0.0:
+        melee_hit_t -= delta
+        if melee_hit_t <= 0.0:
+            _melee_hit()
     _update_use(delta)
     _gren_update(delta)
 
@@ -310,8 +355,14 @@ func _physics_process(delta: float) -> void:
         dir += right
     if Input.is_key_pressed(KEY_A):
         dir -= right
-    dir.y = 0.0
-    dir = dir.normalized()
+    if mobile and t_move.length() > 0.01:
+        dir = fwd * (-t_move.y) + right * t_move.x      # joystick analógico
+        if dir.length() > 1.0:
+            dir = dir.normalized()
+        dir.y = 0.0
+    else:
+        dir.y = 0.0
+        dir = dir.normalized()
 
     var spd: float = SPEED
     if Input.is_key_pressed(KEY_SHIFT) and ads < 0.3:
@@ -327,26 +378,36 @@ func _physics_process(delta: float) -> void:
         chr.locomote(dir.length() > 0.1, spd >= SPRINT_SPEED, is_on_floor(), velocity.y, delta)
     _body_and_camera(delta, dir.length() > 0.1, spd >= SPRINT_SPEED)
 
-    # Passos
+    # Passos (sincronizados com os pés da animação de corrida)
     if dir.length() > 0.1 and is_on_floor():
-        step_t -= delta
-        if step_t <= 0.0:
+        var sprinting: bool = spd >= SPRINT_SPEED
+        var do_step := false
+        if chr != null and (chr.current == "run" or chr.current == "sprint"):
+            var sidx: int = int(floor(fposmod(chr.step_phase + 0.2, 1.0) * 2.0))
+            if sidx != last_step_idx:
+                do_step = last_step_idx != -99
+                last_step_idx = sidx
+        else:
+            last_step_idx = -99
+            step_t -= delta
+            if step_t <= 0.0:
+                do_step = true
+                step_t = 0.27 if sprinting else 0.4
+        if do_step:
             var sf: String = get_tree().current_scene.surface_at(global_transform.origin)
             var sk: String = "step_%s_%d" % [sf, randi() % 3]
             if not get_tree().current_scene.sfx_bank.has(sk):
                 sk = "step"
-            _snd(sk, null, -7.0 if spd >= SPRINT_SPEED else -10.0, rand_range(0.92, 1.08))
-            if spd >= SPRINT_SPEED:
+            _snd(sk, null, -6.0 if sprinting else -9.5, rand_range(0.93, 1.07) * (0.94 if sprinting else 1.0))
+            if sprinting:
                 Juice.dust(get_tree().current_scene, global_transform.origin, 3, 0.7)
-            step_t = 0.27
-            if spd < SPRINT_SPEED:
-                step_t = 0.4
     else:
         step_t = 0.0
+        last_step_idx = -99
 
     if Input.is_key_pressed(KEY_R):
         start_reload()
-    var click: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(BUTTON_LEFT)
+    var click: bool = ((_cap() and Input.is_mouse_button_pressed(BUTTON_LEFT) and not mobile) or (mobile and t_fire))
     if click:
         aim_t = 0.7
     if burst_left > 0 and armed and fire_cd <= 0.0:
@@ -671,7 +732,7 @@ func _body_and_camera(delta: float, moving: bool, sprinting: bool) -> void:
     var bob_y: float = sin(bob_t * 2.0) * 0.035 * bob_amt
     var bob_x: float = cos(bob_t) * 0.025 * bob_amt
     # mira (botão direito): a câmera vai para os olhos do personagem
-    var want_ads: bool = aim_held and armed and not (sprinting and moving)
+    var want_ads: bool = aim_held and armed and not (sprinting and moving) and not bool(wdata.get("melee", false))
     ads = move_toward(ads, 1.0 if want_ads else 0.0, delta * 6.5)
     var at: float = ads * ads * (3.0 - 2.0 * ads)
     if ads > 0.02:
@@ -696,8 +757,67 @@ func _body_and_camera(delta: float, moving: bool, sprinting: bool) -> void:
     cam.fov = cam_fov + fov_punch
 
 
+var melee_hit_t := -1.0
+
+
+func _melee_swing() -> void:
+    fire_cd = float(wdata["delay"])
+    aim_t = 0.7
+    _snd("swing", null, -5.0, rand_range(0.9, 1.1))
+    if chr != null and chr.rig != null:
+        chr.rig.on_swing(str(wdata["style"]), fire_cd)
+    melee_hit_t = fire_cd * 0.9 * float(wdata.get("hit_u", 0.5))
+
+
+func _melee_hit() -> void:
+    var mn = get_tree().current_scene
+    var from: Vector3 = cam.global_transform.origin
+    var fwd: Vector3 = -cam.global_transform.basis.z
+    var rng_: float = float(wdata["range"])
+    var cos_arc: float = cos(deg2rad(float(wdata["arc"])) * 0.5)
+    var maxhits: int = 2 if str(wdata["style"]) == "slash" else 1
+    var cands := []
+    for b in mn.bots:
+        if not is_instance_valid(b) or not b.alive or b.phase != "ground":
+            continue
+        var c: Vector3 = b.global_transform.origin + Vector3(0, 1.0, 0)
+        var to: Vector3 = c - from
+        var d: float = to.length()
+        if d > rng_ + 0.6 or to.normalized().dot(fwd) < cos_arc:
+            continue
+        var rc: Dictionary = get_world().direct_space_state.intersect_ray(from, c, [self])
+        if not rc.empty() and rc["collider"] != b:
+            continue
+        cands.append({"d": d, "b": b, "p": c})
+    var done := 0
+    while done < maxhits and not cands.empty():
+        var bi := 0
+        for k in range(cands.size()):
+            if cands[k]["d"] < cands[bi]["d"]:
+                bi = k
+        var e: Dictionary = cands[bi]
+        cands.remove(bi)
+        e["b"].take_damage(float(wdata["damage"]), self)
+        Juice.hit_body(mn, e["p"], fwd)
+        done += 1
+    if done > 0:
+        _snd("melee_flesh", null, -2.0, rand_range(0.92, 1.08))
+        if mn.has_method("hit_confirm"):
+            mn.hit_confirm()
+        cam_kick += 0.02
+    else:
+        var hit: Dictionary = get_world().direct_space_state.intersect_ray(from, from + fwd * rng_, [self])
+        if not hit.empty():
+            Juice.impact(mn, hit["position"], hit["normal"])
+            _snd("melee_hard", null, -5.0, rand_range(0.9, 1.15))
+            cam_kick += 0.012
+
+
 func shoot() -> void:
     if not armed or fire_cd > 0.0:
+        return
+    if bool(wdata.get("melee", false)):
+        _melee_swing()
         return
     if reloading:
         # a escopeta pode ser interrompida para atirar
@@ -866,7 +986,7 @@ func _gren_update(delta: float) -> void:
     gren_cd = max(gren_cd - delta, 0.0)
     slow_t = max(slow_t - delta, 0.0)
     blind_t = max(blind_t - delta, 0.0)
-    if gren_aim and (gren_total() <= 0 or Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED):
+    if gren_aim and (gren_total() <= 0 or not _cap()):
         gren_aim = false
     if gren_line == null:
         gren_line = ImmediateGeometry.new()

@@ -1,15 +1,29 @@
 extends Reference
-# Gerador de personagens em código: UMA malha com pele (skin) ligada a um esqueleto de 17 ossos.
-# Formas arredondadas (low poly, normais suaves → contorno fino sem falhas), cores nos vértices.
-# As animações-base (idle/run/shoot/death) vêm de base_anims.json; o resto é montado pelo anim_extra.gd.
+# Gerador de personagens v3: UMA malha com pele ligada a um esqueleto de 25 ossos
+# (clavículas, dedos, polegar e pontas dos pés, além da coluna e membros). A roupa vem do "outfit"
+# (ver wardrobe.gd): cada peça (cabelo, chapéu, blusa, calça, calçado, luvas, mochila, rosto) é um estilo + cor.
+# Nas articulações os vértices recebem peso de DOIS ossos (pele suave, sem "quebrar" a malha ao dobrar).
 
 const BONES := [
     ["Hips", -1, Vector3(0, 0.842, 0)], ["Spine", 0, Vector3(0, 0.12, 0)], ["Chest", 1, Vector3(0, 0.175, 0)],
     ["Neck", 2, Vector3(0, 0.284, -0.011)], ["Head", 3, Vector3(0, 0.087, 0.011)],
-    ["UpperArm_L", 2, Vector3(0.208, 0.208, 0)], ["LowerArm_L", 5, Vector3(0.164, -0.022, 0)], ["Hand_L", 6, Vector3(0.175, -0.027, 0)],
-    ["UpperArm_R", 2, Vector3(-0.208, 0.208, 0)], ["LowerArm_R", 8, Vector3(-0.164, -0.022, 0)], ["Hand_R", 9, Vector3(-0.175, -0.027, 0)],
-    ["UpperLeg_L", 0, Vector3(0.109, -0.033, 0)], ["LowerLeg_L", 11, Vector3(0.005, -0.372, -0.011)], ["Foot_L", 12, Vector3(0, -0.328, -0.022)],
-    ["UpperLeg_R", 0, Vector3(-0.109, -0.033, 0)], ["LowerLeg_R", 14, Vector3(-0.005, -0.372, -0.011)], ["Foot_R", 15, Vector3(0, -0.328, -0.022)]]
+    ["Clavicle_L", 2, Vector3(0.06, 0.20, 0)], ["UpperArm_L", 5, Vector3(0.148, 0.008, 0)], ["LowerArm_L", 6, Vector3(0.164, -0.022, 0)],
+    ["Hand_L", 7, Vector3(0.175, -0.027, 0)], ["Fingers_L", 8, Vector3(0.05, -0.004, 0.004)], ["Thumb_L", 8, Vector3(0.012, 0.006, 0.03)],
+    ["Clavicle_R", 2, Vector3(-0.06, 0.20, 0)], ["UpperArm_R", 11, Vector3(-0.148, 0.008, 0)], ["LowerArm_R", 12, Vector3(-0.164, -0.022, 0)],
+    ["Hand_R", 13, Vector3(-0.175, -0.027, 0)], ["Fingers_R", 14, Vector3(-0.05, -0.004, 0.004)], ["Thumb_R", 14, Vector3(-0.012, 0.006, 0.03)],
+    ["UpperLeg_L", 0, Vector3(0.109, -0.033, 0)], ["LowerLeg_L", 17, Vector3(0.005, -0.372, -0.011)], ["Foot_L", 18, Vector3(0, -0.328, -0.022)],
+    ["Toes_L", 19, Vector3(0, -0.075, 0.078)],
+    ["UpperLeg_R", 0, Vector3(-0.109, -0.033, 0)], ["LowerLeg_R", 21, Vector3(-0.005, -0.372, -0.011)], ["Foot_R", 22, Vector3(0, -0.328, -0.022)],
+    ["Toes_R", 23, Vector3(0, -0.075, 0.078)]]
+
+# articulações com mistura de pesos: [osso pai, osso filho, raio da mistura]
+const JOINTS := [["Hips", "Spine", 0.075], ["Spine", "Chest", 0.08], ["Chest", "Neck", 0.05], ["Neck", "Head", 0.05],
+    ["Chest", "Clavicle_L", 0.05, Vector3(1, 0, 0), 0.7], ["Clavicle_L", "UpperArm_L", 0.055], ["UpperArm_L", "LowerArm_L", 0.07], ["LowerArm_L", "Hand_L", 0.04],
+    ["Hand_L", "Fingers_L", 0.02],
+    ["Chest", "Clavicle_R", 0.05, Vector3(-1, 0, 0), 0.7], ["Clavicle_R", "UpperArm_R", 0.055], ["UpperArm_R", "LowerArm_R", 0.07], ["LowerArm_R", "Hand_R", 0.04],
+    ["Hand_R", "Fingers_R", 0.02],
+    ["Hips", "UpperLeg_L", 0.06, Vector3(0, -1, 0)], ["UpperLeg_L", "LowerLeg_L", 0.08], ["LowerLeg_L", "Foot_L", 0.045], ["Foot_L", "Toes_L", 0.025],
+    ["Hips", "UpperLeg_R", 0.06, Vector3(0, -1, 0)], ["UpperLeg_R", "LowerLeg_R", 0.08], ["LowerLeg_R", "Foot_R", 0.045], ["Foot_R", "Toes_R", 0.025]]
 
 # estilo de cada personagem
 const STYLES := {
@@ -33,13 +47,19 @@ var ws := PoolRealArray()
 var ids := PoolIntArray()
 
 
-static func build(char_name: String) -> Spatial:
+# spec = "Nome" ou "Nome@chave=valor;chave=valor" (ver wardrobe.gd)
+static func build(spec: String) -> Spatial:
     var gen = load("res://char_gen.gd").new()
-    return gen._make(char_name)
+    return gen._make(spec)
 
 
-func _make(char_name: String) -> Spatial:
-    var st: Dictionary = STYLES.get(char_name, STYLES["Kael"])
+func _make(spec: String) -> Spatial:
+    var W = load("res://wardrobe.gd")
+    var parts: PoolStringArray = spec.split("@")
+    var char_name: String = parts[0]
+    var o: Dictionary = W.base_for(char_name)
+    if parts.size() > 1:
+        o = W.apply_code(o, parts[1])
     var root := Spatial.new()
     root.name = "Model"
     var sk := Skeleton.new()
@@ -54,7 +74,8 @@ func _make(char_name: String) -> Spatial:
         g[b[0]] = b[2] + (g[BONES[b[1]][0]] if b[1] >= 0 else Vector3.ZERO)
     for i in range(BONES.size()):
         sk.set_bone_pose(i, Transform(Basis(), BONES[i][2]))
-    _body(st)
+    _body(o)
+    _smooth()
     var arr := []
     arr.resize(ArrayMesh.ARRAY_MAX)
     arr[ArrayMesh.ARRAY_VERTEX] = vs
@@ -81,8 +102,46 @@ func _make(char_name: String) -> Spatial:
     var ap := AnimationPlayer.new()
     ap.name = "AnimationPlayer"
     root.add_child(ap)
-    _anims(ap)
+    _anims(ap, sk)
     return root
+
+
+# mistura os pesos de vértices perto de cada articulação entre o osso dono e o vizinho (50/50 na articulação)
+func _smooth() -> void:
+    var by_bone := {}
+    for j in JOINTS:
+        var pi: int = idx[j[0]]
+        var ci: int = idx[j[1]]
+        var a: Vector3 = (g[j[1]] - g[j[0]]).normalized()
+        if j.size() > 3:
+            a = j[3]
+        var cap: float = 1.0
+        if j.size() > 4:
+            cap = j[4]
+        var rec := [pi, ci, a, g[j[1]], float(j[2]), cap]
+        by_bone[pi] = by_bone.get(pi, [])
+        by_bone[pi].append(rec)
+        by_bone[ci] = by_bone.get(ci, [])
+        by_bone[ci].append(rec)
+    for v in range(vs.size()):
+        var b0: int = bs[v * 4]
+        if not by_bone.has(b0):
+            continue
+        var best_u := 2.0
+        var best: Array = []
+        for jt in by_bone[b0]:
+            var u: float = abs((vs[v] - jt[3]).dot(jt[2])) / jt[4]
+            if u < 1.0 and u < best_u:
+                best_u = u
+                best = jt
+        if best.empty():
+            continue
+        var x: float = 1.0 - best_u
+        var other_w: float = 0.5 * x * x * (3.0 - 2.0 * x) * best[5]
+        var other: int = best[1] if b0 == best[0] else best[0]
+        bs[v * 4 + 1] = other
+        ws[v * 4] = 1.0 - other_w
+        ws[v * 4 + 1] = other_w
 
 
 # ------------------------------------------------------------------ primitivas
@@ -156,40 +215,74 @@ func capsule(bone: String, a: Vector3, b: Vector3, ra: float, rb: float, col: Co
 
 
 # ------------------------------------------------------------------ corpo
-func _body(s: Dictionary) -> void:
-    var skin: Color = s["skin"]
-    var hair: Color = s["hair"]
-    var suit: Color = (s["suit"] as Color).lightened(0.22)
-    var acc: Color = s["accent"]
-    var pants: Color = (s["pants"] as Color).lightened(0.22)
-    var boot: Color = (s["boot"] as Color).lightened(0.15)
-    var glove: Color = s["glove"]
+func _lc(c: Color, a: float = 0.22) -> Color:
+    return c.lightened(a)
+
+
+func _body(o: Dictionary) -> void:
+    var skin: Color = o["skin"]
+    var hair: Color = o["hairc"]
+    var top: Color = _lc(o["topc"])
+    var acc: Color = o["accent"]
+    var pants: Color = _lc(o["pantsc"])
+    var boot: Color = _lc(o["bootc"], 0.15)
+    var glove: Color = o["glovec"]
+    var packc: Color = o["packc"]
+    var hatc: Color = o["hatc"]
     var dark := Color(0.17, 0.17, 0.20)
-    # tronco
+    var tk: String = o["top"]
+    var pk: String = o["pants"]
+    var bk: String = o["boots"]
+    var gk: String = o["gloves"]
+    # ---- tronco
     blob("Hips", Vector3(0, 0.84, 0), Vector3(0.165, 0.10, 0.11), pants, 1.3)
     blob("Hips", Vector3(0, 0.905, 0), Vector3(0.17, 0.03, 0.115), dark, 1.5)
-    capsule("Spine", Vector3(0, 0.90, 0), Vector3(0, 1.07, 0), 0.125, 0.13, suit)
-    blob("Chest", Vector3(0, 1.27, 0), Vector3(0.20, 0.16, 0.12), suit, 1.5)
-    blob("Chest", Vector3(0, 1.29, 0.04), Vector3(0.185, 0.145, 0.09), acc, 1.6)
-    blob("Chest", Vector3(0.09, 1.16, 0.115), Vector3(0.05, 0.035, 0.03), dark, 1.5)
-    blob("Chest", Vector3(-0.09, 1.16, 0.115), Vector3(0.05, 0.035, 0.03), dark, 1.5)
-    blob("Chest", Vector3(0, 1.28, -0.14), Vector3(0.13, 0.16, 0.075), s["pack"], 1.5)
-    blob("Chest", Vector3(0, 1.40, 0), Vector3(0.11, 0.04, 0.08), suit, 1.2)
+    capsule("Spine", Vector3(0, 0.90, 0), Vector3(0, 1.07, 0), 0.125, 0.13, top)
+    blob("Chest", Vector3(0, 1.27, 0), Vector3(0.20, 0.16, 0.12), top, 1.5)
+    match tk:
+        "tactical":
+            blob("Chest", Vector3(0, 1.29, 0.04), Vector3(0.185, 0.145, 0.09), acc, 1.6)
+            blob("Chest", Vector3(0.09, 1.16, 0.115), Vector3(0.05, 0.035, 0.03), dark, 1.5)
+            blob("Chest", Vector3(-0.09, 1.16, 0.115), Vector3(0.05, 0.035, 0.03), dark, 1.5)
+        "jacket":
+            blob("Chest", Vector3(0, 1.27, 0.07), Vector3(0.012, 0.15, 0.06), dark, 1.3, 6, 4)       # zíper
+            blob("Chest", Vector3(0, 1.405, 0.0), Vector3(0.115, 0.04, 0.09), acc, 1.3)               # gola
+            blob("Chest", Vector3(0.1, 1.13, 0.1), Vector3(0.05, 0.04, 0.03), acc, 1.4)               # bolsos
+            blob("Chest", Vector3(-0.1, 1.13, 0.1), Vector3(0.05, 0.04, 0.03), acc, 1.4)
+        "hoodie":
+            blob("Chest", Vector3(0, 1.42, -0.065), Vector3(0.105, 0.06, 0.075), top.darkened(0.12), 1.2)   # capuz
+            blob("Chest", Vector3(0, 1.405, 0.03), Vector3(0.10, 0.03, 0.07), top.darkened(0.12), 1.2)
+            blob("Chest", Vector3(0, 1.15, 0.1), Vector3(0.13, 0.05, 0.035), acc, 1.5)                # bolso canguru
+        "tshirt":
+            blob("Chest", Vector3(0, 1.30, 0.1), Vector3(0.07, 0.07, 0.02), acc, 1.2)                 # estampa
+        _:
+            pass
+    if tk != "hoodie":
+        blob("Chest", Vector3(0, 1.40, 0), Vector3(0.11, 0.04, 0.08), top if tk != "jacket" else acc, 1.2)
+    if o["pack"] != "none":
+        var big: bool = o["pack"] == "big"
+        blob("Chest", Vector3(0, 1.28, -0.14), Vector3(0.15 if big else 0.13, 0.19 if big else 0.16, 0.09 if big else 0.075), packc, 1.5)
+        if big:
+            blob("Chest", Vector3(0.14, 1.2, -0.13), Vector3(0.04, 0.08, 0.05), packc.lightened(0.1), 1.4)
+            blob("Chest", Vector3(-0.14, 1.2, -0.13), Vector3(0.04, 0.08, 0.05), packc.lightened(0.1), 1.4)
     capsule("Neck", Vector3(0, 1.40, -0.011), Vector3(0, 1.47, 0), 0.048, 0.045, skin)
-    # cabeça
+    if o["scarf"] == "scarf":
+        blob("Neck", Vector3(0, 1.43, 0.0), Vector3(0.082, 0.045, 0.08), acc, 1.2)
+        blob("Chest", Vector3(0.05, 1.3, 0.1), Vector3(0.035, 0.1, 0.02), acc, 1.2)
+    # ---- cabeça
     blob("Head", Vector3(0, 1.615, 0), Vector3(0.100, 0.118, 0.108), skin, 1.1, 10, 6)
     blob("Head", Vector3(0, 1.55, 0.025), Vector3(0.075, 0.05, 0.075), skin, 1.2)
     for sx in [-1.0, 1.0]:
-        blob("Head", Vector3(sx * 0.042, 1.622, 0.100), Vector3(0.019, 0.027, 0.012), s["eye"], 1.0, 6, 4)
+        blob("Head", Vector3(sx * 0.042, 1.622, 0.100), Vector3(0.019, 0.027, 0.012), o["eyec"], 1.0, 6, 4)
         blob("Head", Vector3(sx * 0.042, 1.626, 0.104), Vector3(0.007, 0.012, 0.01), Color(0.05, 0.05, 0.07), 1.0, 5, 3)
         blob("Head", Vector3(sx * 0.044, 1.662, 0.098), Vector3(0.027, 0.006, 0.012), hair.darkened(0.5), 1.2, 6, 3)
         blob("Head", Vector3(sx * 0.103, 1.605, 0.0), Vector3(0.012, 0.025, 0.02), skin, 1.0, 6, 3)
-    match s["hs"]:
-        "helmet":
-            var hc: Color = s["helm"]
-            blob("Head", Vector3(0, 1.665, -0.004), Vector3(0.118, 0.100, 0.125), hc, 1.15, 10, 6)
-            blob("Head", Vector3(0, 1.69, 0.055), Vector3(0.115, 0.022, 0.07), hc.darkened(0.25), 1.4)
-            blob("Head", Vector3(0, 1.600, -0.04), Vector3(0.115, 0.07, 0.1), hc, 1.2)
+    match o["hair"]:
+        "bald":
+            pass
+        "short":
+            blob("Head", Vector3(0, 1.662, -0.014), Vector3(0.106, 0.088, 0.116), hair, 1.1, 10, 6)
+            blob("Head", Vector3(0, 1.69, 0.05), Vector3(0.098, 0.03, 0.05), hair, 1.2)
         "long":
             blob("Head", Vector3(0, 1.662, -0.014), Vector3(0.108, 0.092, 0.118), hair, 1.1, 10, 6)
             blob("Head", Vector3(0, 1.69, 0.055), Vector3(0.10, 0.035, 0.05), hair, 1.2)
@@ -199,62 +292,146 @@ func _body(s: Dictionary) -> void:
             blob("Head", Vector3(0, 1.662, -0.014), Vector3(0.108, 0.092, 0.118), hair, 1.1, 10, 6)
             blob("Head", Vector3(0.02, 1.69, 0.055), Vector3(0.10, 0.035, 0.05), hair, 1.2)
             capsule("Head", Vector3(0, 1.69, -0.10), Vector3(0, 1.50, -0.19), 0.04, 0.03, hair)
-            blob("Head", Vector3(0, 1.69, -0.10), Vector3(0.035, 0.035, 0.035), s["accent"], 1.0, 6, 4)
+            blob("Head", Vector3(0, 1.69, -0.10), Vector3(0.035, 0.035, 0.035), acc, 1.0, 6, 4)
         "bun":
             blob("Head", Vector3(0, 1.662, -0.014), Vector3(0.108, 0.092, 0.118), hair, 1.1, 10, 6)
             blob("Head", Vector3(0, 1.69, 0.055), Vector3(0.10, 0.035, 0.05), hair, 1.2)
             blob("Head", Vector3(0, 1.79, -0.05), Vector3(0.052, 0.052, 0.052), hair, 1.0, 8, 5)
+        "afro":
+            blob("Head", Vector3(0, 1.69, -0.02), Vector3(0.155, 0.135, 0.15), hair, 1.0, 10, 6)
+        "mohawk":
+            blob("Head", Vector3(0, 1.655, -0.014), Vector3(0.104, 0.082, 0.114), hair.darkened(0.35), 1.1, 10, 6)
+            for k in range(5):
+                var zz: float = 0.07 - k * 0.055
+                blob("Head", Vector3(0, 1.735 + 0.012 * (2 - abs(k - 2)), zz), Vector3(0.022, 0.05, 0.034), hair, 1.2, 6, 4)
         _:
             blob("Head", Vector3(0, 1.662, -0.014), Vector3(0.108, 0.092, 0.118), hair, 1.1, 10, 6)
             blob("Head", Vector3(0, 1.69, 0.055), Vector3(0.10, 0.035, 0.05), hair, 1.2)
             for sp in [[0.0, 0.05, 0.0, 0.17], [0.07, 0.0, 0.1, 0.12], [-0.07, 0.0, -0.1, 0.12], [0.0, -0.07, 0.0, 0.12], [0.04, -0.05, 0.12, 0.1]]:
-                var o := Vector3(sp[0], 1.73, sp[1] - 0.02)
-                capsule("Head", o, o + Vector3(sp[0] * 1.2 + sp[2], sp[3], sp[1] * 1.0 - 0.02), 0.045, 0.006, hair)
-    # braços e pernas (lado esquerdo = +X)
+                var so := Vector3(sp[0], 1.73, sp[1] - 0.02)
+                capsule("Head", so, so + Vector3(sp[0] * 1.2 + sp[2], sp[3], sp[1] * 1.0 - 0.02), 0.045, 0.006, hair)
+    match o["hat"]:
+        "helmet":
+            blob("Head", Vector3(0, 1.665, -0.004), Vector3(0.118, 0.100, 0.125), hatc, 1.15, 10, 6)
+            blob("Head", Vector3(0, 1.69, 0.055), Vector3(0.115, 0.022, 0.07), hatc.darkened(0.25), 1.4)
+            blob("Head", Vector3(0, 1.600, -0.04), Vector3(0.115, 0.07, 0.1), hatc, 1.2)
+        "cap":
+            blob("Head", Vector3(0, 1.672, -0.006), Vector3(0.112, 0.088, 0.12), hatc, 1.1, 10, 6)
+            blob("Head", Vector3(0, 1.668, 0.105), Vector3(0.095, 0.011, 0.07), hatc.darkened(0.2), 1.4, 8, 3)
+        "beanie":
+            blob("Head", Vector3(0, 1.668, -0.005), Vector3(0.116, 0.098, 0.124), hatc, 1.1, 10, 6)
+            blob("Head", Vector3(0, 1.64, -0.005), Vector3(0.12, 0.022, 0.128), acc, 1.2, 10, 3)
+            blob("Head", Vector3(0, 1.765, -0.005), Vector3(0.03, 0.03, 0.03), acc, 1.0, 6, 4)
+        "headband":
+            blob("Head", Vector3(0, 1.668, -0.002), Vector3(0.108, 0.016, 0.116), hatc, 1.2, 10, 3)
+        "bandana":
+            blob("Head", Vector3(0, 1.668, -0.002), Vector3(0.109, 0.02, 0.117), hatc, 1.2, 10, 3)
+            blob("Head", Vector3(0, 1.66, -0.125), Vector3(0.035, 0.04, 0.02), hatc, 1.1, 6, 3)
+        _:
+            pass
+    match o["face"]:
+        "shades":
+            blob("Head", Vector3(0, 1.625, 0.098), Vector3(0.088, 0.02, 0.022), Color(0.05, 0.05, 0.08), 1.5, 10, 3)
+        "mask":
+            blob("Head", Vector3(0, 1.572, 0.068), Vector3(0.082, 0.05, 0.065), _lc(o["topc"], 0.1), 1.3)
+        "goggles":
+            blob("Head", Vector3(0, 1.675, 0.0), Vector3(0.11, 0.014, 0.118), dark, 1.2, 10, 3)
+            blob("Head", Vector3(0.042, 1.68, 0.104), Vector3(0.036, 0.026, 0.014), acc, 1.3, 8, 3)
+            blob("Head", Vector3(-0.042, 1.68, 0.104), Vector3(0.036, 0.026, 0.014), acc, 1.3, 8, 3)
+        _:
+            pass
+    # ---- braços e pernas (lado esquerdo = +X)
+    var sleeve: float = 1.0                  # fração do braço coberta pela manga
+    var long_fore := false                    # antebraço coberto
+    match tk:
+        "tshirt":
+            sleeve = 0.42
+        "tank":
+            sleeve = 0.0
+        "jacket", "hoodie":
+            long_fore = true
     for sd in [["L", 1.0], ["R", -1.0]]:
         var n: String = sd[0]
         var sx: float = sd[1]
         var sh := Vector3(sx * 0.208, 1.345, 0.0)
         var el := Vector3(sx * 0.372, 1.323, 0.0)
         var wr := Vector3(sx * 0.547, 1.296, 0.0)
-        blob("UpperArm_" + n, sh + Vector3(sx * 0.012, 0.035, 0), Vector3(0.068, 0.052, 0.068), acc, 1.2)
-        capsule("UpperArm_" + n, sh, el, 0.050, 0.046, suit)
-        blob("LowerArm_" + n, el, Vector3(0.05, 0.05, 0.05), suit, 1.0, 8, 4)
-        capsule("LowerArm_" + n, el, wr - Vector3(sx * 0.03, 0, 0), 0.045, 0.036, skin)
-        blob("LowerArm_" + n, el + Vector3(sx * 0.08, -0.008, 0), Vector3(0.05, 0.05, 0.05), dark, 1.3)
-        blob("Hand_" + n, wr + Vector3(sx * 0.03, -0.004, 0), Vector3(0.048, 0.04, 0.046), glove, 1.3)
-        blob("Hand_" + n, wr + Vector3(sx * 0.075, -0.008, 0.012), Vector3(0.03, 0.026, 0.03), glove, 1.2, 6, 4)
+        if tk == "tactical":
+            blob("Clavicle_" + n, sh + Vector3(sx * 0.012, 0.035, 0), Vector3(0.068, 0.052, 0.068), acc, 1.2)
+        elif sleeve > 0.0:
+            blob("Clavicle_" + n, sh + Vector3(sx * 0.005, 0.03, 0), Vector3(0.062, 0.05, 0.062), top, 1.2)
+        else:
+            blob("Clavicle_" + n, sh + Vector3(sx * 0.005, 0.03, 0), Vector3(0.056, 0.046, 0.056), skin, 1.2)
+        if sleeve >= 0.99:
+            capsule("UpperArm_" + n, sh, el, 0.050, 0.046, top)
+            blob("LowerArm_" + n, el, Vector3(0.05, 0.05, 0.05), top, 1.0, 8, 4)
+        elif sleeve > 0.0:
+            capsule("UpperArm_" + n, sh, sh.linear_interpolate(el, sleeve), 0.052, 0.050, top)
+            capsule("UpperArm_" + n, sh.linear_interpolate(el, sleeve), el, 0.046, 0.045, skin)
+            blob("LowerArm_" + n, el, Vector3(0.046, 0.046, 0.046), skin, 1.0, 8, 4)
+        else:
+            capsule("UpperArm_" + n, sh, el, 0.049, 0.045, skin)
+            blob("LowerArm_" + n, el, Vector3(0.046, 0.046, 0.046), skin, 1.0, 8, 4)
+        if long_fore:
+            capsule("LowerArm_" + n, el, wr - Vector3(sx * 0.03, 0, 0), 0.046, 0.038, top)
+            blob("LowerArm_" + n, wr - Vector3(sx * 0.035, 0, 0), Vector3(0.042, 0.042, 0.042), acc, 1.2, 8, 4)   # punho
+        else:
+            capsule("LowerArm_" + n, el, wr - Vector3(sx * 0.03, 0, 0), 0.045, 0.036, skin)
+            if tk == "tactical":
+                blob("LowerArm_" + n, el + Vector3(sx * 0.08, -0.008, 0), Vector3(0.05, 0.05, 0.05), dark, 1.3)
+        # mão: palma + dedos + polegar
+        var palm: Color = glove if gk != "none" else skin
+        var fing: Color = glove if gk == "gloves" else skin
+        blob("Hand_" + n, wr + Vector3(sx * 0.025, -0.004, 0), Vector3(0.045, 0.038, 0.044), palm, 1.3)
+        var fg := wr + Vector3(sx * 0.05, -0.004, 0.004)
+        blob("Fingers_" + n, fg + Vector3(sx * 0.028, -0.002, 0.004), Vector3(0.032, 0.026, 0.03), fing, 1.2, 6, 4)
+        var th := wr + Vector3(sx * 0.012, 0.006, 0.03)
+        capsule("Thumb_" + n, th, th + Vector3(sx * 0.03, -0.012, 0.018), 0.014, 0.011, palm if gk == "gloves" else skin, 6)
+        # pernas
         var hp := Vector3(sx * 0.109, 0.809, 0)
         var kn := Vector3(sx * 0.114, 0.437, -0.011)
         var an := Vector3(sx * 0.114, 0.109, -0.033)
-        capsule("UpperLeg_" + n, hp, kn, 0.084, 0.063, pants)
-        blob("LowerLeg_" + n, kn, Vector3(0.062, 0.062, 0.062), pants, 1.0, 8, 4)
-        capsule("LowerLeg_" + n, kn, an + Vector3(0, 0.07, 0), 0.062, 0.05, pants)
-        blob("LowerLeg_" + n, kn + Vector3(0, 0.01, 0.045), Vector3(0.05, 0.048, 0.035), acc, 1.4)
-        capsule("LowerLeg_" + n, an + Vector3(0, 0.10, 0), an + Vector3(0, 0.0, 0), 0.058, 0.060, boot)
-        blob("Foot_" + n, an + Vector3(0, -0.055, 0.045), Vector3(0.066, 0.056, 0.125), boot, 1.4)
-        blob("Foot_" + n, an + Vector3(0, -0.098, 0.05), Vector3(0.068, 0.013, 0.135), dark, 1.6, 8, 3)
+        var sl: float = 1.0
+        var slim: float = 1.0
+        if pk == "shorts":
+            sl = 0.74
+        elif pk == "jeans":
+            slim = 0.92
+        capsule("UpperLeg_" + n, hp, hp.linear_interpolate(kn, sl), 0.084 * slim, (0.063 + (0.084 - 0.063) * (1.0 - sl)) * slim, pants)
+        var low: Color = pants
+        if pk == "shorts":
+            capsule("UpperLeg_" + n, hp.linear_interpolate(kn, sl), kn, 0.066, 0.058, skin)
+            blob("LowerLeg_" + n, kn, Vector3(0.058, 0.058, 0.058), skin, 1.0, 8, 4)
+            low = skin
+        else:
+            blob("LowerLeg_" + n, kn, Vector3(0.062, 0.062, 0.062) * slim, pants, 1.0, 8, 4)
+        var top_of_boot: float = 0.10 if bk != "sneakers" else 0.06
+        capsule("LowerLeg_" + n, kn, an + Vector3(0, 0.07 if bk != "sneakers" else 0.05, 0), 0.062 * (slim if pk != "shorts" else 0.92), 0.05, low)
+        if pk == "cargo":
+            blob("LowerLeg_" + n, kn + Vector3(0, 0.01, 0.045), Vector3(0.05, 0.048, 0.035), acc, 1.4)
+        if pk == "jeans":
+            blob("LowerLeg_" + n, an + Vector3(0, 0.07, 0), Vector3(0.056, 0.012, 0.056), pants.darkened(0.15), 1.4, 8, 3)
+        var heavy: bool = bk == "heavy"
+        var sole: Color = dark
+        if bk == "sneakers":
+            sole = Color(0.93, 0.93, 0.96)
+        if bk != "sneakers":
+            capsule("LowerLeg_" + n, an + Vector3(0, top_of_boot, 0), an, 0.066 if heavy else 0.058, 0.068 if heavy else 0.060, boot)
+        elif pk != "shorts":
+            capsule("LowerLeg_" + n, an + Vector3(0, 0.05, 0), an + Vector3(0, 0.0, 0), 0.052, 0.054, pants)
+        else:
+            capsule("LowerLeg_" + n, an + Vector3(0, 0.05, 0), an, 0.050, 0.052, Color(0.93, 0.93, 0.96))   # meia
+        var fw: float = 0.072 if heavy else 0.064
+        var fh: float = 0.05 if bk == "sneakers" else 0.054
+        blob("Foot_" + n, an + Vector3(0, -0.052, 0.028), Vector3(fw, fh, 0.098), boot, 1.4)
+        blob("Foot_" + n, an + Vector3(0, -0.098, 0.022), Vector3(fw + 0.003, 0.014 if heavy or bk == "sneakers" else 0.012, 0.102), sole, 1.6, 8, 3)
+        var tp := an + Vector3(0, -0.075, 0.078)
+        blob("Toes_" + n, tp + Vector3(0, 0.008, 0.03), Vector3(fw - 0.002, fh - 0.018, 0.05), boot, 1.4)
+        blob("Toes_" + n, tp + Vector3(0, -0.023, 0.03), Vector3(fw, 0.012 if bk != "sneakers" and not heavy else 0.014, 0.052), sole, 1.6, 8, 3)
+        if bk == "sneakers":
+            blob("Foot_" + n, an + Vector3(sx * 0.062, -0.05, 0.03), Vector3(0.008, 0.02, 0.055), acc, 1.3, 6, 3)
 
 
-# ------------------------------------------------------------------ animações-base
-func _anims(ap: AnimationPlayer) -> void:
-    var f := File.new()
-    if not f.file_exists("res://base_anims.json"):
-        return
-    f.open("res://base_anims.json", File.READ)
-    var data = parse_json(f.get_as_text())
-    f.close()
-    for an in data:
-        var d: Dictionary = data[an]
-        var a := Animation.new()
-        a.length = float(d["length"])
-        var fps: float = float(d["fps"])
-        for bone in d["tracks"]:
-            var ti: int = a.add_track(Animation.TYPE_TRANSFORM)
-            a.track_set_path(ti, NodePath("Skeleton:" + str(bone)))
-            var keys: Array = d["tracks"][bone]
-            for k in range(keys.size()):
-                var e: Array = keys[k]
-                var t: float = min(float(k) / fps, a.length)
-                a.track_insert_key(ti, t, {"location": Vector3(e[0], e[1], e[2]), "rotation": Quat(e[3], e[4], e[5], e[6]), "scale": Vector3.ONE})
-        ap.add_animation(an, a)
+# ------------------------------------------------------------------ animações
+func _anims(ap: AnimationPlayer, sk: Skeleton) -> void:
+    load("res://anim_gen.gd").install(ap, sk)

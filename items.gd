@@ -183,6 +183,111 @@ static func make(kind: String, wid: String, cache: Dictionary) -> Spatial:
     return root
 
 
+# ---- caixas de saque (guardam vários itens; o jogador/bot precisa saquear) ----
+const BOX_NAMES := {"wood": "CAIXOTE", "mil": "BAÚ MILITAR", "med": "CAIXA MÉDICA"}
+
+
+static func box_meshes(kind: String) -> Array:
+    var body := SurfaceTool.new()
+    body.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var lid := SurfaceTool.new()
+    lid.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var main_c := Color(0.58, 0.40, 0.22)
+    var dark_c := Color(0.36, 0.24, 0.12)
+    var metal := Color(0.62, 0.64, 0.68)
+    var accent := Color(0.9, 0.7, 0.2)
+    match kind:
+        "mil":
+            main_c = Color(0.30, 0.36, 0.22)
+            dark_c = Color(0.18, 0.22, 0.13)
+        "med":
+            main_c = Color(0.93, 0.94, 0.95)
+            dark_c = Color(0.72, 0.74, 0.78)
+            accent = Color(0.9, 0.1, 0.12)
+    _add_box(body, Vector3(0, 0.27, 0), Vector3(0.92, 0.50, 0.62), main_c)
+    _add_box(body, Vector3(0, 0.52, 0), Vector3(0.80, 0.02, 0.50), Color(0.08, 0.07, 0.07))     # interior escuro
+    for x in [-0.4, 0.4]:
+        _add_box(body, Vector3(x, 0.27, 0), Vector3(0.10, 0.52, 0.66), dark_c)
+    _add_box(body, Vector3(0, 0.12, 0), Vector3(0.94, 0.05, 0.64), dark_c)
+    if kind == "mil":
+        _add_box(body, Vector3(0, 0.30, 0.316), Vector3(0.5, 0.07, 0.012), accent)
+        for x in [-0.22, 0.22]:
+            _add_box(body, Vector3(x, 0.43, 0.32), Vector3(0.07, 0.07, 0.03), metal)
+    elif kind == "med":
+        _add_box(body, Vector3(0, 0.30, 0.316), Vector3(0.26, 0.07, 0.012), accent)
+        _add_box(body, Vector3(0, 0.30, 0.316), Vector3(0.07, 0.26, 0.012), accent)
+    else:
+        _add_box(body, Vector3(0, 0.40, 0.316), Vector3(0.92, 0.05, 0.012), dark_c)
+        _add_box(body, Vector3(0, 0.22, 0.316), Vector3(0.92, 0.05, 0.012), dark_c)
+    # tampa (peça separada: levanta quando abre)
+    _add_box(lid, Vector3(0, 0.0, 0), Vector3(0.96, 0.07, 0.66), main_c.lightened(0.08))
+    _add_box(lid, Vector3(0, 0.045, 0), Vector3(0.84, 0.02, 0.54), dark_c)
+    if kind == "med":
+        _add_box(lid, Vector3(0, 0.05, 0), Vector3(0.24, 0.012, 0.07), accent)
+        _add_box(lid, Vector3(0, 0.05, 0), Vector3(0.07, 0.012, 0.24), accent)
+    return [body.commit(), lid.commit()]
+
+
+static func make_box(kind: String, cache: Dictionary) -> Spatial:
+    if not cache.has("mat"):
+        cache["mat"] = _material()
+    var key: String = "box:" + kind
+    if not cache.has(key):
+        cache[key] = box_meshes(kind)
+    var root := Spatial.new()
+    var mb := MeshInstance.new()
+    mb.name = "Body"
+    mb.mesh = cache[key][0]
+    mb.material_override = cache["mat"]
+    mb.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    root.add_child(mb)
+    var ml := MeshInstance.new()
+    ml.name = "Lid"
+    ml.mesh = cache[key][1]
+    ml.material_override = cache["mat"]
+    ml.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    ml.translation = Vector3(0, 0.555, 0)
+    root.add_child(ml)
+    # facho (cor do tipo) para achar a caixa de longe
+    var bc := Color(1.0, 0.75, 0.2)
+    if kind == "mil":
+        bc = Color(0.5, 1.0, 0.3)
+    elif kind == "med":
+        bc = Color(0.2, 1.0, 0.45)
+    var bkey: String = "boxbeam:" + kind
+    if not cache.has(bkey):
+        var bm := SpatialMaterial.new()
+        bm.flags_unshaded = true
+        bm.flags_transparent = true
+        bm.params_blend_mode = SpatialMaterial.BLEND_MODE_ADD
+        bm.albedo_color = Color(bc.r, bc.g, bc.b, 0.45)
+        cache[bkey] = bm
+    if not cache.has("boxbeam_mesh"):
+        var cm := CubeMesh.new()
+        cm.size = Vector3(0.09, 3.2, 0.09)
+        cache["boxbeam_mesh"] = cm
+    var beam := MeshInstance.new()
+    beam.mesh = cache["boxbeam_mesh"]
+    beam.material_override = cache[bkey]
+    beam.translation = Vector3(0, 1.6, 0)
+    beam.set_meta("ol", true)
+    beam.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+    root.add_child(beam)
+    return root
+
+
+static func box_set_open(root: Spatial, open: bool) -> void:
+    var lid = root.get_node_or_null("Lid")
+    if lid == null:
+        return
+    if open:
+        lid.translation = Vector3(0, 0.62, -0.42)
+        lid.rotation_degrees = Vector3(-62, 0, 0)
+    else:
+        lid.translation = Vector3(0, 0.555, 0)
+        lid.rotation_degrees = Vector3.ZERO
+
+
 static func _no_shadow(n: Node) -> void:
     if n is MeshInstance:
         n.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF

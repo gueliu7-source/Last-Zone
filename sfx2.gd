@@ -48,62 +48,132 @@ static func build(bank: Dictionary, rng: RandomNumberGenerator) -> void:
     for id in GUNS:
         bank["shot_" + id] = Sfx._to_stream(_gun(rng, GUNS[id]), false)
     bank["ricochet"] = Sfx._to_stream(_ricochet(rng), false)
+    bank["swing"] = Sfx._to_stream(_swing(rng), false)
+    bank["thunder"] = Sfx._to_stream(_thunder(rng), false)
+    bank["melee_flesh"] = Sfx._to_stream(_melee_flesh(rng), false)
+    bank["melee_hard"] = Sfx._to_stream(_melee_hard(rng), false)
     _oneshots(bank, rng)
 
 
 # ---------------------------------------------------------------- passos
+# Cada passo = calcanhar (batida grave + estalo + areia/folhas) e, logo depois, a ponta do pé (mais suave).
+# Por superfície: thump [freq, decaimento, amp], click [amp, decaimento], grit [kA, kB, amp, decaimento, estalos/seg],
+# tail [atraso s, amp] (eco curto em superfícies duras), toe = força da ponta do pé.
+const STEP := {
+    "grama": {"thump": [70.0, 38.0, 0.35], "click": [0.0, 1.0], "grit": [0.55, 0.06, 1.5, 17.0, 90.0], "tail": [0.0, 0.0], "toe": 0.6},
+    "areia": {"thump": [60.0, 40.0, 0.25], "click": [0.0, 1.0], "grit": [0.7, 0.12, 1.5, 11.0, 420.0], "tail": [0.0, 0.0], "toe": 0.8},
+    "terra": {"thump": [62.0, 30.0, 0.8], "click": [0.15, 120.0], "grit": [0.4, 0.05, 1.0, 28.0, 90.0], "tail": [0.0, 0.0], "toe": 0.5},
+    "pedra": {"thump": [90.0, 45.0, 0.45], "click": [0.8, 150.0], "grit": [0.8, 0.2, 1.1, 24.0, 260.0], "tail": [0.022, 0.18], "toe": 0.7},
+    "calcada": {"thump": [105.0, 42.0, 0.55], "click": [1.1, 170.0], "grit": [0.65, 0.2, 0.6, 50.0, 0.0], "tail": [0.028, 0.2], "toe": 0.55},
+    "concreto": {"thump": [95.0, 38.0, 0.65], "click": [0.95, 150.0], "grit": [0.5, 0.15, 0.5, 45.0, 0.0], "tail": [0.034, 0.22], "toe": 0.5},
+    "asfalto": {"thump": [85.0, 36.0, 0.7], "click": [0.6, 130.0], "grit": [0.45, 0.1, 0.9, 40.0, 60.0], "tail": [0.0, 0.0], "toe": 0.55},
+    "madeira": {"thump": [150.0, 26.0, 0.9], "click": [0.75, 120.0], "grit": [0.3, 0.05, 0.35, 40.0, 0.0], "tail": [0.018, 0.25], "toe": 0.6},
+    "agua": {"thump": [50.0, 20.0, 0.35], "click": [0.0, 1.0], "grit": [0.5, 0.05, 1.7, 9.0, 300.0], "tail": [0.0, 0.0], "toe": 0.9}}
+
+
 static func _step(rng: RandomNumberGenerator, kind: String) -> PoolRealArray:
-    var dur: float = 0.28 if kind == "agua" else 0.16
+    var p: Dictionary = STEP[kind]
+    var dur: float = 0.34 if kind == "agua" else (0.3 if kind == "areia" else 0.26)
     var a: PoolRealArray = Sfx._buf(dur)
-    var y1: float = 0.0
+    var th: Array = p["thump"]
+    var ck: Array = p["click"]
+    var gr: Array = p["grit"]
+    var fv: float = rng.randf_range(0.9, 1.12)
+    var gap: float = rng.randf_range(0.045, 0.065)
+    var s1: float = 0.0
+    var s2: float = 0.0
     var prev: float = 0.0
-    var k: float = 0.2
-    match kind:
-        "grama": k = 0.18
-        "areia": k = 0.3
-        "terra": k = 0.12
-        "pedra": k = 0.4
-        "calcada": k = 0.5
-        "concreto": k = 0.35
-        "asfalto": k = 0.25
-        "madeira": k = 0.4
-        "agua": k = 0.25
-    var f_var: float = rng.randf_range(0.9, 1.1)
+    var peak: float = 0.0001
     for i in range(a.size()):
         var t: float = float(i) / R
         var n: float = rng.randf_range(-1.0, 1.0)
-        y1 += (n - y1) * k
-        var hp: float = n - prev * 0.8
+        s1 += (n - s1) * float(gr[0])
+        s2 += (n - s2) * float(gr[1])
+        var band: float = s1 - s2
+        var hp: float = n - prev
         prev = n
+        var crackle: float = 0.0
+        if float(gr[4]) > 0.0 and rng.randf() < float(gr[4]) / R:
+            crackle = rng.randf_range(-1.0, 1.0) * 1.6
         var v: float = 0.0
-        match kind:
-            "grama":
-                v = (y1 * 1.7 * min(t * 70.0, 1.0) * exp(-t * 20.0)) + hp * 0.3 * min(t * 40.0, 1.0) * exp(-t * 16.0) \
-                    + sin(TAU * 85.0 * f_var * t) * exp(-t * 40.0) * 0.3
-                if rng.randf() < 0.012:
-                    v += rng.randf_range(-0.3, 0.3) * exp(-t * 10.0)
-            "areia":
-                v = y1 * 1.3 * min(t * 120.0, 1.0) * exp(-t * 17.0)
-                if rng.randf() < 0.07:
-                    v += rng.randf_range(-0.45, 0.45) * exp(-t * 9.0)
-            "terra":
-                v = sin(TAU * 70.0 * f_var * t) * exp(-t * 35.0) * 0.7 + y1 * 1.6 * exp(-t * 30.0)
-            "pedra":
-                v = hp * exp(-t * 70.0) * 0.7 + sin(TAU * 1200.0 * f_var * t) * exp(-t * 90.0) * 0.25 + y1 * exp(-t * 45.0)
-            "calcada":
-                v = y1 * 1.5 * exp(-t * 60.0) + sin(TAU * 190.0 * f_var * t) * exp(-t * 45.0) * 0.5 + hp * exp(-t * 110.0) * 0.4
-            "concreto":
-                v = y1 * 1.6 * exp(-t * 55.0) + sin(TAU * 150.0 * f_var * t) * exp(-t * 40.0) * 0.6
-            "asfalto":
-                v = y1 * 1.7 * exp(-t * 50.0) + sin(TAU * 120.0 * f_var * t) * exp(-t * 38.0) * 0.55 + hp * exp(-t * 140.0) * 0.2
-            "madeira":
-                v = sin(TAU * 170.0 * f_var * t) * exp(-t * 38.0) * 0.6 + sin(TAU * 340.0 * f_var * t) * exp(-t * 50.0) * 0.35 + y1 * exp(-t * 80.0) * 0.8
-            "agua":
-                v = y1 * 1.8 * min(t * 60.0, 1.0) * exp(-t * 14.0) + hp * 0.3 * exp(-t * 30.0)
-                var bt: float = t - 0.07
-                if bt > 0.0 and bt < 0.08:
-                    v += sin(TAU * (500.0 + 2500.0 * bt) * t) * exp(-bt * 40.0) * 0.18
-        a[i] = clamp(v * 0.85, -0.95, 0.95)
+        for e in [[0.0, 1.0], [gap, float(p["toe"])]]:
+            var te: float = t - float(e[0])
+            if te < 0.0:
+                continue
+            var heel: float = 1.0 if float(e[0]) == 0.0 else 0.0
+            var atk: float = min(te * 400.0, 1.0)
+            var thump: float = sin(TAU * float(th[0]) * fv * te * (1.0 - 0.35 * min(te * 18.0, 1.0))) * exp(-te * float(th[1])) * float(th[2]) * heel
+            var click: float = hp * exp(-te * float(ck[1])) * float(ck[0]) * (0.7 + 0.3 * heel)
+            var grit: float = (band * atk + crackle) * exp(-te * float(gr[3])) * float(gr[2])
+            v += (thump + click + grit) * float(e[1])
+        a[i] = v
+    var tl: Array = p["tail"]
+    if float(tl[1]) > 0.0:
+        var d: int = int(float(tl[0]) * R)
+        for i in range(a.size() - 1, d - 1, -1):
+            a[i] += a[i - d] * float(tl[1]) + (a[i - d * 2] * float(tl[1]) * 0.5 if i >= d * 2 else 0.0)
+    for i in range(a.size()):
+        peak = max(peak, abs(a[i]))
+    var g: float = 0.85 / peak
+    for i in range(a.size()):
+        var fade: float = min(1.0, float(a.size() - i) / 200.0)
+        a[i] = a[i] * g * fade
+    return a
+
+
+# ---------------------------------------------------------------- armas brancas
+static func _thunder(rng: RandomNumberGenerator) -> PoolRealArray:
+    var a: PoolRealArray = Sfx._buf(1.8)
+    var lp: float = 0.0
+    var lp2: float = 0.0
+    for i in range(a.size()):
+        var u: float = float(i) / float(a.size())
+        var n: float = rng.randf_range(-1.0, 1.0)
+        var crack: float = n * exp(-u * 60.0) * 1.2
+        lp += (n - lp) * 0.06
+        lp2 += (lp - lp2) * 0.05
+        var roll: float = 0.55 + 0.45 * sin(u * 31.0 + sin(u * 9.0) * 2.0)
+        a[i] = clamp(crack + lp2 * 9.0 * exp(-u * 2.6) * roll, -1.0, 1.0)
+    return a
+
+
+static func _swing(rng: RandomNumberGenerator) -> PoolRealArray:
+    var a: PoolRealArray = Sfx._buf(0.3)
+    var s1: float = 0.0
+    var s2: float = 0.0
+    for i in range(a.size()):
+        var u: float = float(i) / float(a.size())
+        var n: float = rng.randf_range(-1.0, 1.0)
+        s1 += (n - s1) * (0.08 + 0.5 * sin(u * PI))
+        s2 += (n - s2) * (0.02 + 0.12 * sin(u * PI))
+        var env: float = pow(sin(u * PI), 1.6)
+        a[i] = (s1 - s2) * env * 1.5
+    return a
+
+
+static func _melee_flesh(rng: RandomNumberGenerator) -> PoolRealArray:
+    var a: PoolRealArray = Sfx._buf(0.24)
+    var lp: float = 0.0
+    for i in range(a.size()):
+        var t: float = float(i) / R
+        lp += (rng.randf_range(-1.0, 1.0) - lp) * 0.25
+        var th: float = sin(TAU * (60.0 + 60.0 * exp(-t * 40.0)) * t) * exp(-t * 24.0) * 0.9
+        var sl: float = lp * exp(-t * 32.0) * 1.1
+        var ck: float = rng.randf_range(-1.0, 1.0) * exp(-t * 180.0) * 0.5
+        a[i] = clamp(th + sl + ck, -0.95, 0.95)
+    return a
+
+
+static func _melee_hard(rng: RandomNumberGenerator) -> PoolRealArray:
+    var a: PoolRealArray = Sfx._buf(0.5)
+    var fs := [1450.0, 2310.0, 3380.0, 4700.0]
+    var ds := [14.0, 18.0, 24.0, 32.0]
+    for i in range(a.size()):
+        var t: float = float(i) / R
+        var v: float = rng.randf_range(-1.0, 1.0) * exp(-t * 160.0) * 0.6
+        for k in range(4):
+            v += sin(TAU * float(fs[k]) * t) * exp(-t * float(ds[k])) * (0.35 - 0.06 * float(k))
+        a[i] = clamp(v, -0.95, 0.95)
     return a
 
 

@@ -46,12 +46,12 @@ func _draw() -> void:
     var bw := 230.0
     var bh := 13.0
     var iy: float = vs.y - 14.0 - 34.0                 # linha dos itens (4/5/6)
-    var wy: float = iy - 6.0 - 40.0                    # linha das armas (1/2/3)
+    var wy: float = iy - 6.0 - 54.0                    # linha das armas (1/2/3)
     var by: float = wy - 10.0 - bh                     # barra de vida
     # ---- abates (em cima da barra de vida) ----
-    _txt(font, Vector2(x0, by - 8), "ABATES: %d" % main.kills, Color(1, 1, 1, 0.95))
+    _txt(font, Vector2(x0, by - 30), "ABATES: %d" % main.kills, Color(1, 1, 1, 0.95))
     if p.mode == "drive" and p.vehicle != null:
-        _txt(font_s, Vector2(x0 + 118, by - 8), "CARRO %d%%  •  %d km/h" % [int(p.vehicle.hp / 3.0), int(abs(p.vehicle.speed) * 3.6)], Color(1, 0.9, 0.5))
+        _txt(font_s, Vector2(x0 + 118, by - 30), "CARRO %d%%  •  %d km/h" % [int(p.vehicle.hp / 3.0), int(abs(p.vehicle.speed) * 3.6)], Color(1, 0.9, 0.5))
     # ---- barra de vida ----
     draw_rect(Rect2(x0 - 2, by - 2, bw + 4, bh + 4), Color(0, 0, 0, 0.6))
     var pct: float = clamp(shown / 100.0, 0.0, 1.0)
@@ -68,6 +68,18 @@ func _draw() -> void:
     for i in range(1, 4):
         draw_line(Vector2(x0 + bw * 0.25 * i, by), Vector2(x0 + bw * 0.25 * i, by + bh), Color(0, 0, 0, 0.35), 1.0)
     _txt(font_s, Vector2(x0 + bw * 0.5 - 10, by + 12), str(int(ceil(max(p.health, 0.0)))))
+    # ---- carga da tempestade (V) ----
+    var cy: float = by - 20.0
+    var cp: float = clamp(p.charge / p.CHARGE_MAX, 0.0, 1.0)
+    var rdy: bool = p.charge >= p.BOLT_COST
+    draw_rect(Rect2(x0 - 2, cy - 2, bw + 4, 9), Color(0, 0, 0, 0.6))
+    var cc: Color = Color(0.45, 0.6, 0.95)
+    if rdy:
+        cc = Color(0.75, 0.9, 1.0)
+        cc.a = 0.8 + 0.2 * sin(OS.get_ticks_msec() * 0.015)
+    draw_rect(Rect2(x0, cy, bw * cp, 5), cc)
+    draw_line(Vector2(x0 + bw * p.BOLT_COST / p.CHARGE_MAX, cy), Vector2(x0 + bw * p.BOLT_COST / p.CHARGE_MAX, cy + 5), Color(1, 1, 1, 0.8), 1.0)
+    _txt(font_s, Vector2(x0 + bw + 8, cy + 6), "V RAIO", Color(0.75, 0.9, 1.0) if rdy else Color(1, 1, 1, 0.5))
     # ---- uso do kit médico ----
     if p.use_i >= 0:
         var u: float = 1.0 - clamp(p.use_t / p.USE_TIME, 0.0, 1.0)
@@ -75,8 +87,8 @@ func _draw() -> void:
         draw_rect(Rect2(x0, by - 36, bw * u, 5), Color(0.4, 1.0, 0.5))
         _txt(font_s, Vector2(x0, by - 40), "USANDO KIT MÉDICO...")
     # ---- espaços de arma (1/2/3) ----
-    var ww := 88.0
-    var wh := 40.0
+    var ww := 108.0
+    var wh := 54.0
     for i in range(3):
         var x: float = x0 + (ww + 6.0) * i
         var r := Rect2(x, wy, ww, wh)
@@ -91,6 +103,9 @@ func _draw() -> void:
         if nm.length() > 10:
             nm = nm.substr(0, 10)
         _txt(font_s, Vector2(x + 16, wy + 13), nm, Color(1, 1, 1, 0.95 if held else 0.7))
+        if main.icons != null and main.icons.tex.has(id):
+            var ia: float = 1.0 if held else 0.7
+            draw_texture_rect(main.icons.tex[id], Rect2(x + ww - 74, wy + 14, 72, 36), false, Color(1, 1, 1, ia))
         var am: String = ""
         var low := false
         if held:
@@ -98,9 +113,14 @@ func _draw() -> void:
             low = (p.ammo + p.reserve) <= 0
             if p.reloading:
                 am = "recarregando"
+            if bool(main.Weapons.get_data(id).get("melee", false)):
+                am = "CORPO A CORPO"
+                low = false
         else:
             var st = p.wstate.get(id, [0, 0])
             am = "%d / %d" % [int(st[0]), int(st[1])]
+            if bool(main.Weapons.get_data(id).get("melee", false)):
+                am = "branca"
         _txt(font_s, Vector2(x + 6, wy + wh - 6), am, Color(1.0, 0.35, 0.3) if low else Color(0.85, 0.95, 1.0, 0.95 if held else 0.65))
     # ---- espaços de itens (4/5/6) ----
     var sz := 34.0

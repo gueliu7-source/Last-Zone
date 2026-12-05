@@ -1,4 +1,4 @@
-name: Build Windows (.exe)
+name: Build PC e Celular (.exe + .apk)
 
 on:
   push:
@@ -48,3 +48,78 @@ jobs:
         with:
           name: UltimaZona-windows
           path: build
+  export-android:
+    name: Exportar para Android
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:3.6.2
+    steps:
+      - name: Baixar o codigo
+        uses: actions/checkout@v4
+
+      - name: Preparar templates de exportacao
+        run: |
+          DEST=~/.local/share/godot/templates/3.6.2.stable
+          mkdir -v -p "$DEST"
+          SRC=$(find / -type f -name "android_debug.apk" -not -path "/proc/*" -not -path "$DEST/*" 2>/dev/null | head -1)
+          echo "Template encontrado em: $SRC"
+          if [ -n "$SRC" ]; then
+            cp -v "$(dirname "$SRC")"/* "$DEST"/
+          fi
+          if [ ! -f "$DEST/android_debug.apk" ]; then
+            echo "Nao achei na imagem, baixando templates do GitHub do Godot..."
+            wget -q "https://github.com/godotengine/godot/releases/download/3.6.2-stable/Godot_v3.6.2-stable_export_templates.tpz" -O /tmp/templates.zip
+            unzip -q -o /tmp/templates.zip -d /tmp/templates
+            cp -v /tmp/templates/templates/* "$DEST"/
+          fi
+          ls -la "$DEST" | head -30
+
+      - name: Configurar Android SDK e chave de debug
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+            SDK=$(dirname "$(dirname "$(find / -type d -name build-tools -path "*android*" -not -path "/proc/*" 2>/dev/null | head -1)")")
+          fi
+          echo "Android SDK: $SDK"
+          ls "$SDK" || true
+          JAVA_BIN=$(dirname "$(readlink -f "$(which java)")")
+          JAVA_HOME_DIR=$(dirname "$JAVA_BIN")
+          echo "JAVA_HOME: $JAVA_HOME_DIR"
+          mkdir -p ~/.android ~/.config/godot
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          fi
+          cat > ~/.config/godot/editor_settings-3.tres <<EOT
+          [gd_resource type="EditorSettings" format=2]
+
+          [resource]
+          export/android/android_sdk_path = "$SDK"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          export/android/force_system_user = false
+          export/android/shutdown_adb_on_exit = true
+          export/android/jarsigner = "$JAVA_BIN/jarsigner"
+          export/android/adb = "$SDK/platform-tools/adb"
+          EOT
+          sed -i 's/^          //' ~/.config/godot/editor_settings-3.tres
+          cat ~/.config/godot/editor_settings-3.tres
+
+      - name: Importar recursos
+        run: godot -v --editor --quit > import.log 2>&1 || true
+
+      - name: Exportar .apk
+        run: |
+          mkdir -v -p build
+          godot -v --export-debug "Android" build/UltimaZona.apk > export.log 2>&1 || true
+          echo "=========== RESUMO DOS ERROS ==========="
+          grep -v "NULL RID" export.log | grep -v "visual_server_raster" | grep -iE "error|cannot|invalid|fail|template|parse|missing|not found|sdk|keystore|jarsigner" | head -60 || true
+          echo "=========== ARQUIVOS GERADOS ==========="
+          ls -la build
+          test -f build/UltimaZona.apk
+
+      - name: Enviar o APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UltimaZona-android
+          path: build/UltimaZona.apk

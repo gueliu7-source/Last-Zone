@@ -88,6 +88,7 @@ var medkits := 0
 var gren := {}               # tipo -> quantidade
 var gren_cd := 6.0
 var slow_t := 0.0
+var stun_t := 0.0
 var blind_t := 0.0
 var heal_t := 0.0
 var step_t := 0.0
@@ -263,6 +264,10 @@ func _los(c) -> bool:
 func apply_status(kind: String, dur: float) -> void:
     if kind == "slow":
         slow_t = max(slow_t, dur)
+    elif kind == "stun":
+        stun_t = max(stun_t, dur)
+        blind_t = max(blind_t, dur)
+        enemy_visible = false
     elif kind == "blind":
         blind_t = max(blind_t, dur)
         enemy_visible = false
@@ -354,9 +359,16 @@ func _reserve_of(id: String) -> int:
 
 
 func _item_value(p: Dictionary) -> float:
+    if p.has("box"):                       # caixa de saque: vale o melhor item que ela tem para mim
+        var bv: float = 0.0
+        for it in p["items"]:
+            bv = max(bv, _item_value(it))
+        return bv * 0.92
     var k: String = str(p["kind"])
     var iw: String = str(p["wid"])
     if k == "weapon":
+        if bool(Weapons.get_data(iw).get("melee", false)):
+            return 0.0           # bots ainda não sabem usar arma branca
         if not ammo_store.has(iw) and ammo_store.size() >= 3:
             var worst: float = 999.0
             for sk in ammo_store:
@@ -443,7 +455,24 @@ func equip(id: String) -> void:
 
 
 # Pegou um item do chão
+var box_cd := 0.0
+
+
 func _collect(p: Dictionary) -> void:
+    if p.has("box"):                       # saqueia a caixa: pega o melhor item (um por vez)
+        if box_cd > 0.0:
+            return
+        var best_it: Dictionary = {}
+        var bvv: float = 0.0
+        for it in p["items"]:
+            var v: float = _item_value(it)
+            if v > bvv:
+                bvv = v
+                best_it = it
+        if best_it.empty():
+            return
+        box_cd = 0.9
+        p = {"node": p["node"], "kind": best_it["kind"], "wid": best_it["wid"], "virt": true, "src_box": p, "ref": best_it}
     if str(p["kind"]) == "ammo" and not ammo_store.has(str(p["wid"])) and str(p["wid"]) != wid:
         return
     if str(p["kind"]) == "weapon" and not ammo_store.has(str(p["wid"])) and ammo_store.size() >= 3:
@@ -1116,6 +1145,7 @@ func _avoid(dir: Vector3, delta: float) -> Vector3:
 func _physics_process(delta: float) -> void:
     if not alive:
         return
+    box_cd = max(box_cd - delta, 0.0)
     if main == null:
         main = get_tree().current_scene
         if main == null or not main.has_method("alert"):
@@ -1160,6 +1190,9 @@ func _physics_process(delta: float) -> void:
     if slow_t > 0.0:
         slow_t -= delta
         speed *= 0.35
+    if stun_t > 0.0:
+        stun_t -= delta
+        speed = 0.0
     if blind_t > 0.0:
         blind_t -= delta
         enemy_visible = false

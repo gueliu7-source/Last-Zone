@@ -4,7 +4,7 @@ extends Reference
 const WeaponModels = preload("res://weapon_models.gd")
 
 # ordem usada para alternar armas: mão, automáticas, precisão, escopetas
-const LIST := ["pistol", "revolver", "deagle", "mpistol", "smg", "rifle", "ak", "burst", "lmg", "dmr", "sniper", "shotgun", "autosg", "doublesg"]
+const LIST := ["pistol", "revolver", "deagle", "mpistol", "smg", "rifle", "ak", "burst", "lmg", "dmr", "sniper", "shotgun", "autosg", "doublesg", "knife", "machete", "bat", "axe", "katana", "hammer", "crowbar", "spear", "pan"]
 
 const DATA := {
     "pistol": {
@@ -146,6 +146,96 @@ const DATA := {
         "shot": "shot_doublesg", "dry": "dry", "pitch": 1.0, "pitch_var": 0.05, "flash": 0.3, "recoil": 1.7,
         "tracer": Color(1.0,0.7,0.3),
         "bot_damage": 6.5, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.45, "rank": 2.3,"pump": false,
+    },
+    "knife": {
+        "cls": "melee", "melee": true, "style": "stab", "name": "FACA",
+        "damage": 34.0, "delay": 0.38, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 1.9, "arc": 60.0, "hit_u": 0.45,
+        "muzzle": Vector3(0, 0, -0.25), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.14, -0.3), "hold_pitch": 0.1,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "machete": {
+        "cls": "melee", "melee": true, "style": "slash", "name": "MACHETE",
+        "damage": 46.0, "delay": 0.62, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.3, "arc": 100.0, "hit_u": 0.5,
+        "muzzle": Vector3(0, 0, -0.5), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.13, -0.28), "hold_pitch": 0.2,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "bat": {
+        "cls": "melee", "melee": true, "style": "slash", "name": "TACO",
+        "damage": 55.0, "delay": 0.85, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.5, "arc": 110.0, "hit_u": 0.5,
+        "muzzle": Vector3(0, 0, -0.55), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.14, -0.24), "hold_pitch": 0.45,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "axe": {
+        "cls": "melee", "melee": true, "style": "smash", "name": "MACHADO",
+        "damage": 70.0, "delay": 1.0, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.3, "arc": 80.0, "hit_u": 0.55,
+        "muzzle": Vector3(0, 0.04, -0.5), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.13, -0.26), "hold_pitch": 0.35,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "katana": {
+        "cls": "melee", "melee": true, "style": "slash", "name": "KATANA",
+        "damage": 52.0, "delay": 0.5, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.7, "arc": 120.0, "hit_u": 0.5,
+        "muzzle": Vector3(0, 0, -0.9), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.14, -0.26), "hold_pitch": 0.25,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "hammer": {
+        "cls": "melee", "melee": true, "style": "smash", "name": "MARRETA",
+        "damage": 85.0, "delay": 1.3, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.4, "arc": 70.0, "hit_u": 0.55,
+        "muzzle": Vector3(0, 0, -0.45), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.12, -0.24), "hold_pitch": 0.45,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "crowbar": {
+        "cls": "melee", "melee": true, "style": "slash", "name": "PÉ DE CABRA",
+        "damage": 48.0, "delay": 0.7, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.3, "arc": 90.0, "hit_u": 0.5,
+        "muzzle": Vector3(0, 0.03, -0.55), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.13, -0.26), "hold_pitch": 0.35,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "spear": {
+        "cls": "melee", "melee": true, "style": "stab", "name": "LANÇA",
+        "damage": 58.0, "delay": 0.8, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 3.4, "arc": 40.0, "hit_u": 0.48,
+        "muzzle": Vector3(0, 0, -1.0), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.12, -0.2), "hold_pitch": 0.2,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
+    },
+    "pan": {
+        "cls": "melee", "melee": true, "style": "slash", "name": "FRIGIDEIRA",
+        "damage": 40.0, "delay": 0.6, "auto": true, "mag": 1, "reserve": 0, "reload": 1.0,
+        "pellets": 1, "spread": 0.0, "range": 2.1, "arc": 90.0, "hit_u": 0.5,
+        "muzzle": Vector3(0, 0, -0.25), "support": Vector3(-0.3, -0.3, 0.2),
+        "hold": Vector3(0.2, 1.13, -0.26), "hold_pitch": 0.3,
+        "shot": "swing", "dry": "dry", "pitch_var": 0.08, "flash": 0.0, "recoil": 0.0,
+        "tracer": Color(1, 1, 1),
+        "bot_damage": 10.0, "bot_burst": 1, "bot_pause": 1.0, "bot_rate": 1.0, "bot_pref": 0.0, "rank": 0.5,
     },
 }
 

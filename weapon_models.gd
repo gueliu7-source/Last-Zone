@@ -114,6 +114,71 @@ static func _cap(st: SurfaceTool, ctr: Vector3, a: Vector3, b: Vector3, n: Vecto
         st.add_vertex(v)
 
 
+# ---------------------------------------------------------------- armas brancas (lâmina/ponta para -Z, origem na empunhadura)
+const STEEL := Color(0.80, 0.82, 0.86)
+const DSTEEL := Color(0.38, 0.40, 0.44)
+const MWOOD := Color(0.55, 0.36, 0.18)
+const MDWOOD := Color(0.36, 0.22, 0.11)
+const GRIPB := Color(0.10, 0.10, 0.12)
+const GOLD := Color(0.85, 0.68, 0.25)
+const MELEE_IDS := ["knife", "machete", "bat", "axe", "katana", "hammer", "crowbar", "spear", "pan"]
+
+
+static func _melee(st: SurfaceTool, id: String) -> Dictionary:
+    match id:
+        "knife":
+            _cyl(st, Vector3(0, 0, 0.04), 0.11, 0.016, 0.016, GRIPB)
+            _box(st, Vector3(0, 0, -0.02), Vector3(0.055, 0.016, 0.014), DSTEEL)
+            _box(st, Vector3(0, 0, -0.125), Vector3(0.010, 0.034, 0.21), STEEL)
+            _box(st, Vector3(0, 0.0, -0.24), Vector3(0.010, 0.020, 0.03), STEEL)
+            _box(st, Vector3(0, 0.017, -0.12), Vector3(0.012, 0.006, 0.19), DSTEEL)
+        "machete":
+            _cyl(st, Vector3(0, 0, 0.06), 0.15, 0.018, 0.020, GRIPB)
+            _box(st, Vector3(0, 0, -0.02), Vector3(0.045, 0.02, 0.014), DSTEEL)
+            _box(st, Vector3(0, 0, -0.30), Vector3(0.009, 0.065, 0.52), STEEL)
+            _box(st, Vector3(0, 0.034, -0.30), Vector3(0.012, 0.008, 0.52), DSTEEL)
+            _box(st, Vector3(0, -0.005, -0.58), Vector3(0.009, 0.045, 0.06), STEEL)
+        "bat":
+            _cyl(st, Vector3(0, 0, 0.04), 0.30, 0.018, 0.020, GRIPB)
+            _cyl(st, Vector3(0, 0, -0.36), 0.52, 0.042, 0.020, MWOOD)
+            _cyl(st, Vector3(0, 0, -0.62), 0.04, 0.042, 0.042, MDWOOD)
+            _cyl(st, Vector3(0, 0, 0.20), 0.02, 0.028, 0.028, MDWOOD)
+        "axe":
+            _cyl(st, Vector3(0, 0, -0.17), 0.74, 0.020, 0.022, MWOOD)
+            _box(st, Vector3(0, 0.05, -0.50), Vector3(0.028, 0.13, 0.12), DSTEEL)
+            _box(st, Vector3(0, 0.06, -0.575), Vector3(0.012, 0.17, 0.035), STEEL)
+            _box(st, Vector3(0, -0.04, -0.47), Vector3(0.026, 0.06, 0.05), DSTEEL)
+        "katana":
+            _cyl(st, Vector3(0, 0, 0.10), 0.26, 0.017, 0.017, GRIPB)
+            _box(st, Vector3(0, 0, 0.10), Vector3(0.020, 0.020, 0.26), Color(0.55, 0.1, 0.1))
+            _box(st, Vector3(0, 0, -0.035), Vector3(0.075, 0.075, 0.012), GOLD)
+            _box(st, Vector3(0, 0, -0.55), Vector3(0.007, 0.034, 1.0), STEEL)
+            _box(st, Vector3(0, 0.0185, -0.55), Vector3(0.010, 0.006, 1.0), DSTEEL)
+            _box(st, Vector3(0, 0.0, -1.07), Vector3(0.007, 0.022, 0.05), STEEL)
+        "hammer":
+            _cyl(st, Vector3(0, 0, -0.12), 0.58, 0.020, 0.024, MWOOD)
+            _box(st, Vector3(0, 0, -0.46), Vector3(0.20, 0.095, 0.115), DSTEEL)
+            _box(st, Vector3(0, 0, -0.46), Vector3(0.215, 0.080, 0.08), STEEL)
+            _box(st, Vector3(0, 0, 0.17), Vector3(0.05, 0.05, 0.012), GRIPB)
+        "crowbar":
+            _cyl(st, Vector3(0, 0, -0.22), 0.64, 0.013, 0.013, Color(0.65, 0.12, 0.12))
+            _box(st, Vector3(0, 0.02, -0.545), Vector3(0.014, 0.065, 0.016), Color(0.65, 0.12, 0.12))
+            _box(st, Vector3(0, 0.05, -0.565), Vector3(0.014, 0.014, 0.055), Color(0.65, 0.12, 0.12))
+            _box(st, Vector3(0, 0, 0.1), Vector3(0.016, 0.045, 0.025), Color(0.65, 0.12, 0.12))
+        "spear":
+            _cyl(st, Vector3(0, 0, -0.25), 1.25, 0.014, 0.016, MWOOD)
+            _box(st, Vector3(0, 0, -0.92), Vector3(0.034, 0.010, 0.14), STEEL)
+            _box(st, Vector3(0, 0, -1.01), Vector3(0.018, 0.010, 0.05), STEEL)
+            _box(st, Vector3(0, 0, -0.84), Vector3(0.03, 0.03, 0.03), Color(0.7, 0.1, 0.1))
+        "pan":
+            _cyl(st, Vector3(0, 0, 0.05), 0.30, 0.013, 0.015, GRIPB)
+            _box(st, Vector3(0, 0, -0.21), Vector3(0.24, 0.022, 0.14), DSTEEL)
+            _box(st, Vector3(0, 0, -0.21), Vector3(0.14, 0.022, 0.24), DSTEEL)
+            _box(st, Vector3(0, 0, -0.21), Vector3(0.20, 0.022, 0.20), DSTEEL)
+            _box(st, Vector3(0, 0.012, -0.21), Vector3(0.17, 0.004, 0.17), Color(0.12, 0.12, 0.14))
+    return {"muzzle": Vector3(0, 0, -0.3), "support": Vector3(-0.3, -0.3, 0.2)}
+
+
 # ---------------------------------------------------------------- armas de cano longo
 static func _long(st: SurfaceTool, p: Dictionary) -> Dictionary:
     var ay: float = p["ay"]
@@ -292,7 +357,7 @@ static func _double(st: SurfaceTool) -> Dictionary:
 
 
 # ---------------------------------------------------------------- API
-const IDS := ["revolver", "deagle", "mpistol", "smg", "ak", "burst", "dmr", "sniper", "lmg", "autosg", "doublesg"]
+const IDS := ["knife", "machete", "bat", "axe", "katana", "hammer", "crowbar", "spear", "pan", "revolver", "deagle", "mpistol", "smg", "ak", "burst", "dmr", "sniper", "lmg", "autosg", "doublesg"]
 
 
 static func has_model(id: String) -> bool:
@@ -312,6 +377,8 @@ static func build_data(id: String) -> Dictionary:
         geo = _revolver(st)
     elif id == "doublesg":
         geo = _double(st)
+    elif id in MELEE_IDS:
+        geo = _melee(st, id)
     else:
         return {}
     geo["mesh"] = st.commit()

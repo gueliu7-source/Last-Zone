@@ -19,6 +19,12 @@ window/size/width=960
 window/size/height=540
 window/stretch/mode="viewport"
 window/stretch/aspect="keep"
+window/handheld/orientation="sensor_landscape"
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=true
+pointing/emulate_touch_from_mouse=false
 
 [logging]
 
@@ -35,3 +41,5 @@ quality/shading/force_lambert_over_burley=true
 quality/shading/force_blinn_over_ggx=true
 environment/default_clear_color=Color( 0.55, 0.75, 0.95, 1 )
 quality/depth/hdr=false
+vram_compression/import_etc=true
+vram_compression/import_etc2=true
