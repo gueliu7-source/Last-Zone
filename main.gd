@@ -108,6 +108,8 @@ var hurt_t := 0.0
 var hit_t := 0.0
 var gfx := 2                # escolha do menu: 0 muito baixo · 1 baixo · 2 alto (padrão) · 3 ultra
 var ultra := false
+var pixel_hint_shown := false
+var pixel_mode := false      # modo pixelado (opcional): desenha em 960x540 e estica, para ganhar FPS
 var auto_q := true          # só o modo "alto" cai sozinho para o leve se o FPS ficar baixo
 var ultra_fx = null
 var water_mat = null
@@ -163,6 +165,7 @@ func _ready() -> void:
         char_idx = int(clamp(int(cf.get_value("game", "char", 0)), 0, CHARS.size() - 1))
         gfx = int(clamp(int(cf.get_value("game", "gfx", 2)), 0, 3))
     mobile = Platform.touch()
+    pixel_mode = bool(cf.get_value("game", "pixel", false))
     if mobile and not cf.has_section_key("game", "gfx"):
         gfx = 1                      # celular: começa no gráfico leve
     _gfx_to_quality()
@@ -551,6 +554,8 @@ func _style_island(node: Node, mat: Material, gmat: Material) -> void:
 
 
 func _outl(n: Node) -> void:
+    if not Platform.OUTLINES:
+        return
     if outl == null:
         outl = load("res://outline_mgr.gd").new()
         add_child(outl)
@@ -1453,6 +1458,17 @@ func _gfx_to_quality() -> void:
     quality = [2, 1, 0, 0][gfx]
 
 
+func set_pixel(on: bool, toast: bool = true) -> void:
+    pixel_mode = on
+    var cf := ConfigFile.new()
+    cf.load(SETTINGS_FILE)
+    cf.set_value("game", "pixel", on)
+    cf.save(SETTINGS_FILE)
+    _apply_gfx()
+    if toast:
+        _toast("MODO PIXELADO: " + ("LIGADO (mais FPS)" if on else "DESLIGADO"))
+
+
 func set_gfx(g: int, toast: bool = true) -> void:
     gfx = g % 4
     _gfx_to_quality()
@@ -1515,7 +1531,8 @@ func _apply_gfx() -> void:
     var vp := get_viewport()
     # resolução: ultra renderiza o 3D na resolução real da janela (nítido) + MSAA; os outros usam 960x540 esticado
     var tree := get_tree()
-    if ultra:
+    var native: bool = not pixel_mode
+    if native:
         tree.set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_KEEP, Vector2(960, 540))
         vp.msaa = Viewport.MSAA_DISABLED
         vp.fxaa = true      # antisserrilhado (MSAA dá tela magenta em alguns drivers, FXAA funciona em todos)
@@ -1604,6 +1621,8 @@ func _input(event: InputEvent) -> void:
             _select_char(event.scancode - KEY_1)
         elif event.scancode == KEY_F2:
             set_gfx(gfx + 1)
+        elif event.scancode == KEY_F3:
+            set_pixel(not pixel_mode)
         elif loot_open != null and (event.scancode == KEY_E or event.scancode == KEY_F or event.scancode == KEY_T or (event.scancode >= KEY_1 and event.scancode <= KEY_6)):
             if event.scancode == KEY_T:
                 loot_take_all()
@@ -1717,6 +1736,9 @@ func _process(delta: float) -> void:
             set_quality(1)
         elif playing and auto_q and quality == 1 and Engine.get_frames_per_second() < 30:
             set_quality(2)
+        elif playing and quality == 2 and not pixel_mode and not pixel_hint_shown and Engine.get_frames_per_second() < 28:
+            pixel_hint_shown = true
+            _toast("FPS baixo? Aperte F3 para o MODO PIXELADO (mais FPS)")
 
     # Itens: só os que estão perto giram e podem ser pegos; os longe ficam escondidos
     pick_t -= delta

@@ -6,6 +6,7 @@ const CEL_SHADER = preload("res://cel.shader")
 const AnimExtra = preload("res://anim_extra.gd")
 const CharGen = preload("res://char_gen.gd")
 const OUTLINE_SHADER = preload("res://outline.shader")
+const Platform = preload("res://platform.gd")
 
 const ALIASES = {
     "idle": ["idle", "Idle", "IDLE", "stand", "Stand"],
@@ -89,7 +90,8 @@ func _style(node: Node, outline_width: float) -> void:
                     cel.set_shader_param("albedo_tex", orig.albedo_texture)
             var ol := ShaderMaterial.new()
             ol.shader = OUTLINE_SHADER
-            cel.next_pass = ol
+            if Platform.OUTLINES:
+                cel.next_pass = ol
             outlines.append([cel, ol])
             node.set_surface_material(i, cel)
             cels.append(cel)
@@ -131,7 +133,7 @@ func set_lod(l: int) -> void:
     if rig != null:
         rig.set_ik(l == 0 and current != "death")
     for e in outlines:
-        e[0].next_pass = e[1] if l == 0 else null
+        e[0].next_pass = e[1] if (l == 0 and Platform.OUTLINES) else null
     if anim != null and current != "death":
         if l >= 2:
             anim.advance(0.03)      # aplica a pose atual antes de pausar (senão fica em T)

@@ -4,7 +4,7 @@ extends Reference
 # Convenções deste esqueleto: Hips/Spine X+ = inclina para a frente; UpperLeg X− = perna à frente; LowerLeg X+ = joelho dobra;
 # UpperArm X− = braço à frente (com o braço pendurado), Z ∓ = pendura/abre (L: −, R: +); LowerArm Y (L −, R +) = dobra o cotovelo.
 
-const ARM_K := 1.45
+const ARM_K := 1.0
 const FPS := 30.0
 const ARM_AX := {"UpperArm_L": Vector3(1, 0, 0), "LowerArm_L": Vector3(1, 0, 0), "Hand_L": Vector3(1, 0, 0),
     "UpperArm_R": Vector3(1, 0, 0), "LowerArm_R": Vector3(1, 0, 0), "Hand_R": Vector3(1, 0, 0)}

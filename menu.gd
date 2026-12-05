@@ -9,14 +9,16 @@ const Wardrobe = preload("res://wardrobe.gd")
 
 var lbl_err: Label
 var gfx_btn: Button
+var pix_btn: Button
+var pixel := false
 var hint_lbl: Label
 var gfx := 2
 const GFX_NAMES := ["MUITO BAIXO", "BAIXO", "ALTO", "ULTRA"]
 const GFX_INFO := [
     "Muito baixo: o mais leve — sem sombras e sem mato, pouca distância de visão.",
-    "Baixo: leve — sem sombras, mato curto, contorno só bem perto.",
+    "Baixo: leve — sem sombras e com mato curto.",
     "Alto (padrão): sombras, mato, árvores ao vento e água animada. Cai sozinho para o leve se o FPS ficar baixo.",
-    "Ultra: resolução nativa + FXAA, sombras em 4 camadas, bloom, nuvens, pássaros, partículas, água com brilho do sol e texturas extras. Precisa de PC forte.",
+    "Ultra: antisserrilhado FXAA, sombras em 4 camadas, bloom, nuvens, pássaros, partículas, água com brilho do sol e texturas extras. Precisa de PC forte.",
 ]
 const GFX_SHORT := ["O mais leve: sem sombras e sem mato.", "Leve: sem sombras, mato curto.", "Padrão: sombras, mato e água animada.", "Resolução nativa, sombras, bloom e nuvens. PC forte."]
 const TIPS := [
@@ -35,7 +37,7 @@ const TIPS := [
 var font_cache := {}
 var char_idx := 0
 var sel_names: Array = CharGen.NAMES
-var vc: ViewportContainer
+var vc: TextureRect
 var vp: Viewport
 var chr = null
 var yaw := 0.25
@@ -69,8 +71,8 @@ func _ready() -> void:
     Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
     get_tree().paused = false
     get_tree().set_meta("modo_editor", false)
-    get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_VIEWPORT, SceneTree.STRETCH_ASPECT_KEEP, Vector2(960, 540))
-    get_viewport().fxaa = false
+    get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_KEEP, Vector2(960, 540))
+    get_viewport().fxaa = true
     OS.window_size = Vector2(1280, 720)
     OS.center_window()
     randomize()
@@ -81,6 +83,7 @@ func _ready() -> void:
     var cf := ConfigFile.new()
     cf.load(SETTINGS)
     gfx = int(clamp(int(cf.get_value("game", "gfx", 2)), 0, 3))
+    pixel = bool(cf.get_value("game", "pixel", false))
     char_idx = int(clamp(int(cf.get_value("game", "char", 0)), 0, sel_names.size() - 1))
 
     _build_viewport()
@@ -168,19 +171,25 @@ func _label(text: String, px: int, col: Color, x: float, y: float, w: float, h: 
 
 
 func _build_viewport() -> void:
-    vc = ViewportContainer.new()
-    vc.stretch = true
-    vc.mouse_filter = Control.MOUSE_FILTER_STOP
-    add_child(vc)
-    _place(vc, 270, 36, 420, 440)
-    vc.connect("gui_input", self, "_vc_input")
+    # o personagem é desenhado em resolução dupla (840x880) e mostrado em 420x440: nítido, sem serrilhado
     vp = Viewport.new()
     vp.transparent_bg = true
     vp.own_world = true
     vp.world = World.new()
     vp.msaa = Viewport.MSAA_DISABLED
-    vp.size = Vector2(420, 440)
-    vc.add_child(vp)
+    vp.fxaa = true
+    vp.size = Vector2(840, 880)
+    vp.render_target_update_mode = Viewport.UPDATE_ALWAYS
+    add_child(vp)
+    vc = TextureRect.new()
+    vc.texture = vp.get_texture()
+    vc.expand = true
+    vc.stretch_mode = TextureRect.STRETCH_SCALE
+    vc.flip_v = true
+    vc.mouse_filter = Control.MOUSE_FILTER_STOP
+    add_child(vc)
+    _place(vc, 270, 36, 420, 440)
+    vc.connect("gui_input", self, "_vc_input")
     var env := Environment.new()
     env.background_mode = Environment.BG_CLEAR_COLOR
     env.ambient_light_color = Color(0.62, 0.66, 0.85)
@@ -225,6 +234,10 @@ func _build_ui() -> void:
     ui.add_child(gfx_btn)
     _place(gfx_btn, 700, 12, 150, 30)
     gfx_btn.connect("pressed", self, "_gfx_next")
+    pix_btn = _btn("", 12, Color(0.1, 0.12, 0.2, 0.85), Color(0.2, 0.25, 0.4, 0.95))
+    ui.add_child(pix_btn)
+    _place(pix_btn, 540, 12, 154, 30)
+    pix_btn.connect("pressed", self, "_pixel_toggle")
     var eb := _btn("EDITOR", 12, Color(0.1, 0.12, 0.2, 0.85), Color(0.2, 0.25, 0.4, 0.95))
     ui.add_child(eb)
     _place(eb, 858, 12, 88, 30)
@@ -656,7 +669,18 @@ func _load_step(delta: float) -> void:
         get_tree().change_scene_to(packed)
 
 
+func _pixel_toggle() -> void:
+    pixel = not pixel
+    var cf := ConfigFile.new()
+    cf.load("user://settings.cfg")
+    cf.set_value("game", "pixel", pixel)
+    cf.save("user://settings.cfg")
+    _gfx_text()
+
+
 func _gfx_text() -> void:
+    pix_btn.text = "PIXELADO: " + ("SIM" if pixel else "NÃO")
+    pix_btn.hint_tooltip = "Modo pixelado: desenha em 960x540 e estica a imagem. Dá mais FPS em PC fraco, mas a imagem fica serrilhada."
     gfx_btn.text = "GRÁFICOS: " + GFX_NAMES[gfx]
     gfx_btn.hint_tooltip = GFX_INFO[gfx]
     if hint_lbl != null:
